@@ -36,6 +36,29 @@ class ExecutiveReportVisibilityTests(TestCase):
             creator=self.other, task='Unrelated ticket', department=self.unrelated_department,
         )
 
+    def test_summary_lists_mappings_even_without_due_work(self):
+        executive_department = Group.objects.create(name='Executive department')
+        empty_department = Group.objects.create(name='Empty managed department')
+        DepartmentManager.objects.create(department=empty_department, manager=self.viewer)
+        self.viewer.groups.add(executive_department, self.department)
+        self.profile.exe_role = True
+        self.profile.save(update_fields=['exe_role'])
+        response = self.client.get('/api/summary/', {
+            'include_executive': 'true', 'is_internal': 'false',
+            'start_date': '2099-01-01', 'end_date': '2099-01-07',
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            {row['id'] for row in response.data['mapped_departments']},
+            {self.department.id, executive_department.id, empty_department.id},
+        )
+        self.assertEqual(response.data['deptData'], [])
+        response = self.client.get('/api/summary/', {'include_executive': 'false'})
+        self.assertEqual(
+            {row['id'] for row in response.data['mapped_departments']},
+            {self.department.id, empty_department.id},
+        )
+
     def test_report_queries_do_not_grow_with_records_and_log_authors(self):
         self.profile.exe_role = True
         self.profile.save(update_fields=['exe_role'])
@@ -157,6 +180,9 @@ class ExecutiveReportVisibilityTests(TestCase):
 
 class TicketCrudApiTests(TestCase):
     def setUp(self):
+        mail_patch = patch("tickets.serializers.send_mail")
+        self.send_mail = mail_patch.start()
+        self.addCleanup(mail_patch.stop)
         self.client = APIClient()
         self.user = User.objects.create_user(
             username="ticket.creator",
@@ -197,6 +223,47 @@ class TicketCrudApiTests(TestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         return response
+
+    def test_email_failure_rolls_back_create_and_confirm_skips_email(self):
+        self.send_mail.side_effect = TimeoutError
+        url = "/api/tickets/"
+        DepartmentManager.objects.create(department=self.department, manager=self.user)
+        UserProfile.objects.update_or_create(user=self.assigned_to, defaults={"reporting_to": self.user})
+        payload = self.ticket_payload(is_internal=True)
+
+        response = self.client.post(url, payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(response.data["code"], "notification_confirmation_required")
+        self.assertFalse(Ticket.objects.exists())
+        self.assertFalse(Ticket_Log.objects.exists())
+
+        response = self.client.post(
+            url, payload, format="json", HTTP_X_SKIP_EMAIL_NOTIFICATION="true"
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(Ticket.objects.get().is_internal)
+        self.assertEqual(Ticket_Log.objects.count(), 1)
+        self.send_mail.assert_called_once()
+
+    def test_email_failure_rolls_back_update_and_confirm_skips_email(self):
+        ticket_id = self.create_ticket().data["id"]
+        self.send_mail.reset_mock()
+        self.send_mail.side_effect = TimeoutError
+        url = f"/api/tickets/{ticket_id}/"
+        payload = {"current_status": "in progress", "remarks": "Work started."}
+
+        response = self.client.patch(url, payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(Ticket.objects.get(pk=ticket_id).current_status, "open")
+        self.assertEqual(Ticket_Log.objects.filter(ticket_id=ticket_id).count(), 1)
+
+        response = self.client.patch(
+            url, payload, format="json", HTTP_X_SKIP_EMAIL_NOTIFICATION="true"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(Ticket.objects.get(pk=ticket_id).current_status, "in progress")
+        self.assertEqual(Ticket_Log.objects.filter(ticket_id=ticket_id).count(), 2)
+        self.send_mail.assert_called_once()
 
     def test_create_ticket_creates_number_and_initial_log(self):
         response = self.create_ticket()

@@ -22,10 +22,11 @@ import RefreshOutlinedIcon from "@mui/icons-material/RefreshOutlined";
 import SaveOutlinedIcon from "@mui/icons-material/SaveOutlined";
 import AttachFileOutlinedIcon from "@mui/icons-material/AttachFileOutlined";
 import CloseOutlinedIcon from "@mui/icons-material/CloseOutlined";
-import EventOutlinedIcon from "@mui/icons-material/EventOutlined";
 import PlaceOutlinedIcon from "@mui/icons-material/PlaceOutlined";
-import NotesOutlinedIcon from "@mui/icons-material/NotesOutlined";
-import FolderOpenOutlinedIcon from "@mui/icons-material/FolderOpenOutlined";
+import PersonOutlineOutlinedIcon from "@mui/icons-material/PersonOutlineOutlined";
+import InsertDriveFileOutlinedIcon from "@mui/icons-material/InsertDriveFileOutlined";
+import OpenInNewOutlinedIcon from "@mui/icons-material/OpenInNewOutlined";
+import { relativeDay } from "@/utils/relativeDay";
 import { DOCUMENT_UPLOAD_RULES } from "@/components/common/FileUploadField";
 import api from "@/api/axios";
 import { asArray, useApiQuery } from "@/api/useApiQuery";
@@ -44,14 +45,17 @@ import {
   page,
   contentPanel,
   pageContent,
-  calendarDetailWhenSx,
-  calendarDetailWhenIconSx,
   calendarDetailContentSx,
-  calendarDetailSummarySx,
-  calendarDetailLabelSx,
-  calendarDetailValueSx,
-  calendarDetailSectionSx,
-  calendarDetailSectionHeadingSx,
+  calendarDetailHeroSx,
+  calendarDetailDateTileSx,
+  calendarDetailDateSx,
+  calendarDetailTagsSx,
+  calendarDetailRelativeSx,
+  calendarDetailFactsSx,
+  calendarDetailDescriptionSx,
+  calendarDetailSectionLabelSx,
+  calendarFileGridSx,
+  visuallyHiddenSx,
   calendarDetailActionsSx,
   calendarDetailRoutineActionsSx,
   calendarFileButtonSx,
@@ -59,12 +63,13 @@ import {
   calendarFormFullRowSx,
   calendarFileNameSx,
   alignStartSx,
-  preWrapTextSx,
   minWidthZero,
 } from "@/styles/common";
 import { dateFieldSx } from "@/styles/filters";
 import { CALENDAR_ENTRY_COLORS } from "@/styles/tokens";
 import PageHeader from "@/components/common/PageHeader";
+import UpcomingEventsCarousel from "@/components/calendar/UpcomingEventsCarousel";
+import CalendarEntryAgendaItem from "@/components/calendar/CalendarEntryAgendaItem";
 import { StaggerContainer } from "@/animations/MotionPrimitives";
 import { AnimatePresence } from "motion/react";
 import { CollapseItem } from "@/animations/MotionPrimitives";
@@ -104,6 +109,7 @@ type Form = Omit<
 > & { event_date: string };
 type Item = CalendarItem & { entry: Entry };
 const endpoint = "/calendar/entries/";
+const UPCOMING_DAYS = 7;
 const ENTRY_TYPE_COLORS: Record<EntryType, string> = CALENDAR_ENTRY_COLORS;
 const label = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 /** The day an entry belongs on: its calendar date, else an older entry's start day. */
@@ -155,6 +161,21 @@ export default function ICProCalendar() {
     start: rangeStart.toISOString(),
     end: rangeEnd.toISOString(),
   });
+  // Upcoming window (today + next 7 days) is fetched on its own so it stays
+  // put while the month grid is browsed.
+  const upcomingStart = useMemo(() => dayjs().startOf("day"), []);
+  const upcomingQuery = useApiQuery<Entry[]>(endpoint, {
+    start: upcomingStart.toISOString(),
+    end: upcomingStart.add(UPCOMING_DAYS + 1, "day").toISOString(),
+  });
+  const upcomingEntries = useMemo(
+    () => asArray<Entry>(upcomingQuery.data),
+    [upcomingQuery.data],
+  );
+  const refetchAll = () => {
+    void query.refetch();
+    void upcomingQuery.refetch();
+  };
   const items = useMemo(() => {
     const result: Item[] = [];
     // One item per entry, on its target date.
@@ -248,7 +269,7 @@ export default function ICProCalendar() {
           ? "Calendar entry updated."
           : "Calendar entry created.",
       });
-      void query.refetch();
+      refetchAll();
     } catch {
       setError(
         "The entry could not be saved. Please check the details and try again.",
@@ -265,7 +286,7 @@ export default function ICProCalendar() {
       setDeleting(false);
       setSelected(null);
       showNotification({ type: "success", message: "Calendar entry deleted." });
-      void query.refetch();
+      refetchAll();
     } catch {
       showNotification({
         type: "error",
@@ -291,7 +312,7 @@ export default function ICProCalendar() {
                     <IconButton
                       aria-label="Refresh calendar"
                       disabled={query.isFetching}
-                      onClick={() => void query.refetch()}
+                      onClick={refetchAll}
                     >
                       <RefreshOutlinedIcon />
                     </IconButton>
@@ -303,7 +324,7 @@ export default function ICProCalendar() {
                   key: "refresh",
                   label: "Refresh calendar",
                   icon: <RefreshOutlinedIcon fontSize="small" />,
-                  onClick: () => void query.refetch(),
+                  onClick: refetchAll,
                   disabled: query.isFetching,
                 },
               ],
@@ -333,8 +354,21 @@ export default function ICProCalendar() {
           ]}
         />
 
+        <UpcomingEventsCarousel
+          entries={upcomingEntries}
+          dateOf={entryDate}
+          colorOf={(entry) => ENTRY_TYPE_COLORS[entry.entry_type]}
+          days={UPCOMING_DAYS}
+          loading={upcomingQuery.isPending}
+          error={upcomingQuery.isError}
+          onOpen={setSelected}
+          onCreate={canAddCalendarEntry ? () => openEditor() : undefined}
+          onRetry={() => void upcomingQuery.refetch()}
+        />
+
         <Box sx={contentPanel}>
           <TicketCalendar
+            fitHeight
             tickets={items}
             loading={query.isPending}
             error={query.isError}
@@ -343,9 +377,18 @@ export default function ICProCalendar() {
             dateLabel="calendar date"
             showPriority={false}
             itemLabelOf={(item) => label(item.entry.entry_type)}
-            agendaMetaOf={(item) =>
-              `Date ${entryDate(item.entry).format("DD MMM YYYY")}`
-            }
+            agendaContentOf={(item) => (
+              <CalendarEntryAgendaItem
+                title={item.entry.title}
+                description={item.entry.description}
+                type={label(item.entry.entry_type)}
+                accent={ENTRY_TYPE_COLORS[item.entry.entry_type]}
+                status={item.entry.status}
+                location={item.entry.location}
+                organizer={item.entry.created_by_name}
+                fileCount={item.entry.files?.length ?? 0}
+              />
+            )}
             onMonthChange={monthChanged}
             onOpen={(item) => setSelected(item.entry)}
             onCreate={
@@ -369,82 +412,101 @@ export default function ICProCalendar() {
         <DialogHeader
           id="calendar-detail-title"
           title={selected?.title}
-          subtitle={
-            selected
-              ? `${label(selected.entry_type)} · ${selected.created_by_name || "Organizer unavailable"}`
-              : undefined
-          }
-          actions={
-            selected ? <Pill value={statusLabel(selected.status)} color={statusColor(selected.status)} dot /> : undefined
-          }
           onClose={() => setSelected(null)}
         />
-        {selected && (
-          <DialogContent>
-            <Box sx={calendarDetailContentSx}>
-              <Box sx={calendarDetailSummarySx}>
-                <Box sx={calendarDetailWhenSx}>
-                  <Box sx={calendarDetailWhenIconSx}>
-                    <EventOutlinedIcon />
+        {selected && (() => {
+          const date = entryDate(selected);
+          const accent = ENTRY_TYPE_COLORS[selected.entry_type];
+          const files = selected.files ?? [];
+          const hasFacts = Boolean(selected.location || selected.created_by_name);
+          return (
+            <DialogContent>
+              <Box sx={calendarDetailContentSx}>
+                {/* When and what: the date needs no label; tags say the rest. */}
+                <Box sx={calendarDetailHeroSx}>
+                  <Box sx={calendarDetailDateTileSx(accent)} aria-hidden>
+                    <span className="month">{date.format("MMM")}</span>
+                    <span className="day">
+                      {date.format("D")}
+                      <span className="weekday">{date.format("ddd")}</span>
+                    </span>
                   </Box>
                   <Box sx={minWidthZero}>
-                    <Typography sx={calendarDetailLabelSx}>Calendar date</Typography>
-                    <Typography sx={calendarDetailValueSx}>
-                      {entryDate(selected).format("dddd, DD MMM YYYY")}
+                    <Typography sx={calendarDetailDateSx}>
+                      {date.format("dddd, D MMMM YYYY")}
                     </Typography>
+                    <Box sx={calendarDetailTagsSx}>
+                      <Typography component="span" sx={calendarDetailRelativeSx}>
+                        {relativeDay(date, dayjs())}
+                      </Typography>
+                      <Pill value={label(selected.entry_type)} color={accent} />
+                      <Pill
+                        value={statusLabel(selected.status)}
+                        color={statusColor(selected.status)}
+                        dot
+                      />
+                    </Box>
                   </Box>
                 </Box>
-                <Box sx={calendarDetailWhenSx}>
-                  <Box sx={calendarDetailWhenIconSx}>
-                    <PlaceOutlinedIcon />
+
+                {hasFacts && (
+                  <Box sx={calendarDetailFactsSx}>
+                    {selected.location && (
+                      <Box className="fact">
+                        <PlaceOutlinedIcon aria-hidden />
+                        <span>
+                          <Box component="span" sx={visuallyHiddenSx}>Location: </Box>
+                          {selected.location}
+                        </span>
+                      </Box>
+                    )}
+                    {selected.created_by_name && (
+                      <Box className="fact">
+                        <PersonOutlineOutlinedIcon aria-hidden />
+                        <span>
+                          <span className="muted">Organized by </span>
+                          {selected.created_by_name}
+                        </span>
+                      </Box>
+                    )}
                   </Box>
-                  <Box sx={minWidthZero}>
-                    <Typography sx={calendarDetailLabelSx}>Location</Typography>
-                    <Typography sx={calendarDetailValueSx}>
-                      {selected.location || "No location specified"}
-                    </Typography>
-                  </Box>
-                </Box>
-              </Box>
-              <Box sx={calendarDetailSectionSx}>
-                <Box sx={calendarDetailSectionHeadingSx}>
-                  <NotesOutlinedIcon />
-                  <Typography component="h3" variant="subtitle2">
-                    Description
+                )}
+
+                {selected.description && (
+                  <Typography sx={calendarDetailDescriptionSx}>
+                    {selected.description}
                   </Typography>
-                </Box>
-                <Typography color="text.secondary" sx={preWrapTextSx}>
-                  {selected.description || "No description provided."}
-                </Typography>
-              </Box>
-              {!!selected.files?.length && (
-                <Box sx={calendarDetailSectionSx}>
-                  <Box sx={calendarDetailSectionHeadingSx}>
-                    <FolderOpenOutlinedIcon />
-                    <Typography component="h3" variant="subtitle2">
-                      Reference files ({selected.files.length})
+                )}
+
+                {files.length > 0 && (
+                  <Box>
+                    <Typography component="h3" sx={calendarDetailSectionLabelSx}>
+                      Attachments · {files.length}
                     </Typography>
+                    <Box sx={calendarFileGridSx}>
+                      {files.map((file) => (
+                        <Button
+                          key={file.id}
+                          component="a"
+                          href={file.file}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title={file.name}
+                          aria-label={`Open ${file.name} in a new tab`}
+                          startIcon={<InsertDriveFileOutlinedIcon />}
+                          endIcon={<OpenInNewOutlinedIcon />}
+                          sx={calendarFileButtonSx}
+                        >
+                          <span className="name">{file.name}</span>
+                        </Button>
+                      ))}
+                    </Box>
                   </Box>
-                  <Stack spacing={1}>
-                    {selected.files.map((file) => (
-                      <Button
-                        key={file.id}
-                        component="a"
-                        href={file.file}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        startIcon={<AttachFileOutlinedIcon />}
-                        sx={calendarFileButtonSx}
-                      >
-                        {file.name}
-                      </Button>
-                    ))}
-                  </Stack>
-                </Box>
-              )}
-            </Box>
-          </DialogContent>
-        )}
+                )}
+              </Box>
+            </DialogContent>
+          );
+        })()}
         {(canChangeCalendarEntry || canDeleteCalendarEntry) && selected?.created_by === userId && (
           <DialogActions sx={calendarDetailActionsSx}>
             <Box sx={calendarDetailRoutineActionsSx}>

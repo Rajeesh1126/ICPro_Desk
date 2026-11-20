@@ -14,6 +14,11 @@ import { AppThemeProvider } from "@/styles/theme/ThemeModeProvider";
 import "@fontsource-variable/inter/opsz.css";
 import "@/index.css";
 import { NotificationProvider } from "@/context/notificationContext";
+import { installStaleBuildRecovery } from "@/utils/staleBuild";
+
+// After a deploy, an open tab may request files that no longer exist:
+// reload once to the new build instead of failing.
+installStaleBuildRecovery();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

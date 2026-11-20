@@ -1,8 +1,5 @@
 import { statusColor, statusLabel } from "@/components/common/pillValues";
 import { useMemo, useState } from "react";
-import SummaryMetrics, {
-  type SummaryMetric,
-} from "@/components/common/SummaryMetrics";
 import { formatDecimalHours } from "@/utils/hoursMinutes";
 import {
   Box,
@@ -57,9 +54,6 @@ const formatBudgetHours = (value: unknown) =>
   formatDecimalHours(value).replace(/\d+/g, (digits) =>
     Number(digits).toLocaleString("en-US"),
   );
-// Summary metrics spell the hour unit out ("30,663 hrs"); table cells keep "h".
-const formatMetricHours = (value: unknown) =>
-  formatBudgetHours(value).replace(/\bh\b/g, "hrs");
 
 const budgetStatus = (row: QuotationBudgetSummary) =>
   row.actual_hours > row.budget_hours ? "Over Budget" : "Within budget";
@@ -76,60 +70,6 @@ export default function Landing() {
     [quotationsQuery.data],
   );
   const loading = quotationsQuery.isPending;
-
-  const summary = useMemo<SummaryMetric[]>(() => {
-    const totalBudgetHours = quotations.reduce(
-      (total, quotation) => total + Number(quotation.budget_hours || 0),
-      0,
-    );
-    const totalActualHours = quotations.reduce(
-      (total, quotation) => total + Number(quotation.actual_hours || 0),
-      0,
-    );
-    const overBudgetCount = quotations.filter(
-      (quotation) => quotation.actual_hours > quotation.budget_hours,
-    ).length;
-    // Same convention as each row's variance: budget − actual, so a positive
-    // number is hours still available and a negative one is over budget.
-    const totalVarianceHours = totalBudgetHours - totalActualHours;
-    const utilization =
-      totalBudgetHours > 0 ? (totalActualHours / totalBudgetHours) * 100 : 0;
-
-    return [
-      {
-        label: "Budget Hours",
-        value: formatMetricHours(totalBudgetHours),
-        helper: "Quoted quantity × 9 h",
-        helperTooltip:
-          "Budget formula: quotation quantity multiplied by nine standard hours.",
-      },
-      {
-        label: "Actual Hours",
-        value: formatMetricHours(totalActualHours),
-        helper:
-          totalActualHours === 0
-            ? "No actual hours recorded in this summary"
-            : totalBudgetHours > 0
-              ? `${formatPercent(utilization)} of budget used`
-              : "No budget hours allocated",
-      },
-      {
-        label: "Remaining budget hours",
-        value: formatMetricHours(totalVarianceHours),
-        helper:
-          totalVarianceHours < 0
-            ? `Over budget by ${formatBudgetHours(Math.abs(totalVarianceHours))}`
-            : "Budget minus recorded actual hours",
-        tone: totalVarianceHours < 0 ? "error" : undefined,
-      },
-      {
-        label: "Over Budget",
-        value: String(overBudgetCount),
-        helper: `${quotations.length - overBudgetCount} within budget · based on recorded hours`,
-        tone: overBudgetCount > 0 ? "error" : undefined,
-      },
-    ];
-  }, [quotations]);
 
   const columns = useMemo<ColumnData<QuotationBudgetSummary>[]>(
     () => [
@@ -244,8 +184,6 @@ export default function Landing() {
             </Typography>
           </Box>
         </StaggerItem>
-
-        <SummaryMetrics metrics={summary} loading={loading} />
 
         <StaggerItem
           sx={[

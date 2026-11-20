@@ -252,6 +252,7 @@ export default function TeamAnalysis() {
             <StaggerItem sx={teamAnalysisPanelSx}>
               <EmployeeProgressPanel
                 employees={summary.employees}
+                getSubtitle={(employee) => employee.departments?.map((department) => department.name).join(", ")}
                 loading={summaryLoading}
                 selectedId={selectedEmployee?.id ?? null}
                 onSelect={toggleEmployee}

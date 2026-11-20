@@ -9,12 +9,16 @@ import {
   DialogActions,
   DialogContent,
   IconButton,
+  InputAdornment,
   Stack,
+  TextField,
   Typography,
 } from "@mui/material";
 import AssignmentOutlinedIcon from "@mui/icons-material/AssignmentOutlined";
 import ExpandMoreOutlinedIcon from "@mui/icons-material/ExpandMoreOutlined";
 import AssignmentTurnedInOutlinedIcon from "@mui/icons-material/AssignmentTurnedInOutlined";
+import SearchOutlinedIcon from "@mui/icons-material/SearchOutlined";
+import CloseOutlinedIcon from "@mui/icons-material/CloseOutlined";
 
 import type { SubmissionProject } from "@/types/dataTypes";
 import DialogHeader from "@/components/common/DialogHeader";
@@ -23,6 +27,7 @@ import {
   assignTaskLoadingSx,
   assignTaskMilestoneListSx,
   assignTaskNestedListSx,
+  assignTaskSearchBarSx,
   assignTaskTaskListSx,
   assignTaskToolbarSx,
   assignTaskTreeSx,
@@ -63,11 +68,46 @@ type AssignCostMasterTasksModalProps = {
   onSubmit: (selection: Record<number, number[]>) => void | Promise<void>;
 };
 
+/** Phase → category → cost master tree, possibly narrowed by the search. */
+type TaskTree = {
+  name: string;
+  categories: { category: TimeSheetCostCategory; masters: TimeSheetCostMaster[] }[];
+}[];
+
 const phaseOrder = ["Sales", "Execution", "Service"];
 
 const getProjectLabel = (project: SubmissionProject) =>
   [project.code, project.description].filter(Boolean).join(" - ") ||
   `Project ${project.id}`;
+
+const phaseIdsOf = (phase: TaskTree[number]) =>
+  phase.categories.flatMap(({ masters }) => masters.map((master) => master.id));
+const treeIdsOf = (tree: TaskTree) => tree.flatMap(phaseIdsOf);
+
+/**
+ * Keep what matches `query`: a matching phase or category keeps everything
+ * under it; otherwise only matching cost masters stay. Empty branches drop.
+ */
+const filterTree = (tree: TaskTree, query: string): TaskTree => {
+  const matches = (text: string | null | undefined) =>
+    (text ?? "").toLowerCase().includes(query);
+  return tree
+    .map((phase) =>
+      matches(phase.name)
+        ? phase
+        : {
+            ...phase,
+            categories: phase.categories
+              .map((entry) =>
+                matches(entry.category.name)
+                  ? entry
+                  : { ...entry, masters: entry.masters.filter((master) => matches(master.name)) },
+              )
+              .filter((entry) => entry.masters.length > 0),
+          },
+    )
+    .filter((phase) => phase.categories.length > 0);
+};
 
 const AssignCostMasterTasksModal: React.FC<AssignCostMasterTasksModalProps> = ({
   open,
@@ -82,6 +122,9 @@ const AssignCostMasterTasksModal: React.FC<AssignCostMasterTasksModalProps> = ({
   onSubmit,
 }) => {
   const [expandedKeys, setExpandedKeys] = useState<string[]>([]);
+  // While searching every match is open; this holds what the user folded.
+  const [collapsedWhileSearching, setCollapsedWhileSearching] = useState<string[]>([]);
+  const [search, setSearch] = useState("");
   const [selectedByProject, setSelectedByProject] = useState<
     Record<number, number[]>
   >({});
@@ -93,6 +136,8 @@ const AssignCostMasterTasksModal: React.FC<AssignCostMasterTasksModalProps> = ({
     setWasOpen(open);
     if (!open) {
       setExpandedKeys([]);
+      setCollapsedWhileSearching([]);
+      setSearch("");
       setSelectedByProject({});
     }
   }
@@ -120,7 +165,7 @@ const AssignCostMasterTasksModal: React.FC<AssignCostMasterTasksModalProps> = ({
     return grouped;
   }, [costMasters]);
 
-  const phasesWithCategories = useMemo(
+  const fullTree = useMemo<TaskTree>(
     () =>
       phaseOrder
         .map((phaseName) => ({
@@ -138,30 +183,47 @@ const AssignCostMasterTasksModal: React.FC<AssignCostMasterTasksModalProps> = ({
               (category) =>
                 (costMastersByCategory.get(category.id)?.length ?? 0) > 0,
             )
-            .sort((a, b) => a.name.localeCompare(b.name)),
+            .sort((a, b) => a.name.localeCompare(b.name))
+            .map((category) => ({
+              category,
+              masters: costMastersByCategory.get(category.id) ?? [],
+            })),
         }))
         .filter((phase) => phase.categories.length > 0),
     [categoryById, costMastersByCategory, phases],
   );
 
-  const allSelectableIds = useMemo(
+  const query = search.trim().toLowerCase();
+  // A project whose code or description matches keeps its whole tree.
+  const visibleProjects = useMemo(
     () =>
-      phasesWithCategories.flatMap((phase) =>
-        phase.categories.flatMap((category) =>
-          (costMastersByCategory.get(category.id) ?? []).map(
-            (costMaster) => costMaster.id,
-          ),
-        ),
-      ),
-    [costMastersByCategory, phasesWithCategories],
+      projects
+        .map((project) => ({
+          project,
+          tree:
+            !query || getProjectLabel(project).toLowerCase().includes(query)
+              ? fullTree
+              : filterTree(fullTree, query),
+        }))
+        .filter(({ tree }) => tree.length > 0),
+    [fullTree, projects, query],
   );
 
+  const isExpanded = (key: string) =>
+    query ? !collapsedWhileSearching.includes(key) : expandedKeys.includes(key);
+
   const toggleExpanded = (key: string) => {
-    setExpandedKeys((current) =>
+    const toggle = (current: string[]) =>
       current.includes(key)
         ? current.filter((item) => item !== key)
-        : [...current, key],
-    );
+        : [...current, key];
+    if (query) setCollapsedWhileSearching(toggle);
+    else setExpandedKeys(toggle);
+  };
+
+  const updateSearch = (value: string) => {
+    setSearch(value);
+    setCollapsedWhileSearching([]);
   };
 
   const setProjectSelection = (
@@ -216,14 +278,13 @@ const AssignCostMasterTasksModal: React.FC<AssignCostMasterTasksModalProps> = ({
     setSelectedByProject({});
   };
 
+  const hasTree =
+    !loading && !errorMessage && projects.length > 0 && fullTree.length > 0;
+
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="lg">
       <DialogHeader title="Assign Task To Project" onClose={onClose} />
-      <DialogContent
-        sx={assignTaskContentSx(
-          !loading && !errorMessage && projects.length > 0 && phasesWithCategories.length > 0,
-        )}
-      >
+      <DialogContent sx={assignTaskContentSx(hasTree)}>
         {loading ? (
           <Stack
             alignItems="center"
@@ -242,212 +303,247 @@ const AssignCostMasterTasksModal: React.FC<AssignCostMasterTasksModalProps> = ({
           <Typography color="text.secondary">
             No assigned projects found for the selected week.
           </Typography>
-        ) : phasesWithCategories.length === 0 ? (
+        ) : fullTree.length === 0 ? (
           <Typography color="text.secondary">
             No mapped cost master items found.
           </Typography>
         ) : (
-          <Stack spacing={1}>
-            {projects.map((project) => {
-              const projectKey = `project-${project.id}`;
-              const projectState = getSelectionState(
-                project.id,
-                allSelectableIds,
-              );
+          <>
+            <Box sx={assignTaskSearchBarSx}>
+              <TextField
+                value={search}
+                onChange={(event) => updateSearch(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && search) {
+                    // Clear the search first; a second Escape closes the dialog.
+                    event.stopPropagation();
+                    updateSearch("");
+                  }
+                }}
+                placeholder="Search projects, phases and tasks"
+                autoFocus
+                slotProps={{
+                  htmlInput: { "aria-label": "Search projects, phases and tasks" },
+                  input: {
+                    startAdornment: (
+                      <InputAdornment position="start">
+                        <SearchOutlinedIcon fontSize="small" color="action" />
+                      </InputAdornment>
+                    ),
+                    endAdornment: search ? (
+                      <InputAdornment position="end">
+                        <IconButton
+                          size="small"
+                          aria-label="Clear search"
+                          onClick={() => updateSearch("")}
+                        >
+                          <CloseOutlinedIcon fontSize="small" />
+                        </IconButton>
+                      </InputAdornment>
+                    ) : undefined,
+                  },
+                }}
+              />
+              {query && (
+                <Typography variant="body2" color="text.secondary" role="status">
+                  {visibleProjects.length} of {projects.length}{" "}
+                  {projects.length === 1 ? "project" : "projects"}
+                </Typography>
+              )}
+            </Box>
+            {visibleProjects.length === 0 ? (
+              <Typography color="text.secondary">
+                No projects or tasks match “{search.trim()}”.
+              </Typography>
+            ) : (
+              <Stack spacing={1}>
+                {visibleProjects.map(({ project, tree }) => {
+                  const projectKey = `project-${project.id}`;
+                  const projectIds = treeIdsOf(tree);
+                  const projectState = getSelectionState(project.id, projectIds);
 
-              return (
-                <Box
-                  key={project.id}
-                  sx={assignTaskTreeSx}
-                >
-                  <Stack
-                    direction="row"
-                    alignItems="center"
-                    spacing={0.5}
-                    sx={assignTaskToolbarSx}
-                  >
-                    <IconButton
-                      aria-label={`${expandedKeys.includes(projectKey) ? "Collapse" : "Expand"} ${project.code}`}
-                      aria-expanded={expandedKeys.includes(projectKey)}
-                      onClick={() => toggleExpanded(projectKey)}
-                    >
-                      <RotatingChevron open={expandedKeys.includes(projectKey)}>
-                        <ExpandMoreOutlinedIcon />
-                      </RotatingChevron>
-                    </IconButton>
-                    <Checkbox
-                      checked={projectState.checked}
-                      indeterminate={projectState.indeterminate}
-                      onChange={(event) =>
-                        setProjectSelection(
-                          project.id,
-                          allSelectableIds,
-                          event.target.checked,
-                        )
-                      }
-                    />
-                    <AssignmentOutlinedIcon fontSize="small" color="action" />
-                    <Typography fontWeight={600}>
-                      {getProjectLabel(project)}
-                    </Typography>
-                  </Stack>
-                  <Collapse
-                    in={expandedKeys.includes(projectKey)}
-                    timeout="auto"
-                    unmountOnExit
-                  >
-                    <Stack spacing={0.5} sx={assignTaskMilestoneListSx}>
-                      {phasesWithCategories.map((phase) => {
-                        const phaseKey = `${project.id}-${phase.name}`;
-                        const phaseIds = phase.categories.flatMap((category) =>
-                          (costMastersByCategory.get(category.id) ?? []).map(
-                            (costMaster) => costMaster.id,
-                          ),
-                        );
-                        const phaseState = getSelectionState(
-                          project.id,
-                          phaseIds,
-                        );
+                  return (
+                    <Box key={project.id} sx={assignTaskTreeSx}>
+                      <Stack
+                        direction="row"
+                        alignItems="center"
+                        spacing={0.5}
+                        sx={assignTaskToolbarSx}
+                      >
+                        <IconButton
+                          aria-label={`${isExpanded(projectKey) ? "Collapse" : "Expand"} ${project.code}`}
+                          aria-expanded={isExpanded(projectKey)}
+                          onClick={() => toggleExpanded(projectKey)}
+                        >
+                          <RotatingChevron open={isExpanded(projectKey)}>
+                            <ExpandMoreOutlinedIcon />
+                          </RotatingChevron>
+                        </IconButton>
+                        <Checkbox
+                          checked={projectState.checked}
+                          indeterminate={projectState.indeterminate}
+                          onChange={(event) =>
+                            setProjectSelection(
+                              project.id,
+                              projectIds,
+                              event.target.checked,
+                            )
+                          }
+                        />
+                        <AssignmentOutlinedIcon fontSize="small" color="action" />
+                        <Typography fontWeight={600}>
+                          {getProjectLabel(project)}
+                        </Typography>
+                      </Stack>
+                      <Collapse
+                        in={isExpanded(projectKey)}
+                        timeout="auto"
+                        unmountOnExit
+                      >
+                        <Stack spacing={0.5} sx={assignTaskMilestoneListSx}>
+                          {tree.map((phase) => {
+                            const phaseKey = `${project.id}-${phase.name}`;
+                            const phaseIds = phaseIdsOf(phase);
+                            const phaseState = getSelectionState(
+                              project.id,
+                              phaseIds,
+                            );
 
-                        return (
-                          <Box key={phaseKey}>
-                            <Stack
-                              direction="row"
-                              alignItems="center"
-                              spacing={0.5}
-                            >
-                              <IconButton
-                                aria-label={`${expandedKeys.includes(phaseKey) ? "Collapse" : "Expand"} ${phase.name}`}
-                                aria-expanded={expandedKeys.includes(phaseKey)}
-                                onClick={() => toggleExpanded(phaseKey)}
-                              >
-                                <RotatingChevron open={expandedKeys.includes(phaseKey)}>
-                                  <ExpandMoreOutlinedIcon />
-                                </RotatingChevron>
-                              </IconButton>
-                              <Checkbox
-                                checked={phaseState.checked}
-                                indeterminate={phaseState.indeterminate}
-                                onChange={(event) =>
-                                  setProjectSelection(
-                                    project.id,
-                                    phaseIds,
-                                    event.target.checked,
-                                  )
-                                }
-                              />
-                              <Typography variant="body2" fontWeight={600}>
-                                {phase.name}
-                              </Typography>
-                            </Stack>
-                            <Collapse
-                              in={expandedKeys.includes(phaseKey)}
-                              timeout="auto"
-                              unmountOnExit
-                            >
-                              <Stack spacing={0.25} sx={assignTaskTaskListSx}>
-                                {phase.categories.map((category) => {
-                                  const categoryKey = `${project.id}-${phase.name}-${category.id}`;
-                                  const categoryIds = (
-                                    costMastersByCategory.get(category.id) ?? []
-                                  ).map((costMaster) => costMaster.id);
-                                  const categoryState = getSelectionState(
-                                    project.id,
-                                    categoryIds,
-                                  );
+                            return (
+                              <Box key={phaseKey}>
+                                <Stack
+                                  direction="row"
+                                  alignItems="center"
+                                  spacing={0.5}
+                                >
+                                  <IconButton
+                                    aria-label={`${isExpanded(phaseKey) ? "Collapse" : "Expand"} ${phase.name}`}
+                                    aria-expanded={isExpanded(phaseKey)}
+                                    onClick={() => toggleExpanded(phaseKey)}
+                                  >
+                                    <RotatingChevron open={isExpanded(phaseKey)}>
+                                      <ExpandMoreOutlinedIcon />
+                                    </RotatingChevron>
+                                  </IconButton>
+                                  <Checkbox
+                                    checked={phaseState.checked}
+                                    indeterminate={phaseState.indeterminate}
+                                    onChange={(event) =>
+                                      setProjectSelection(
+                                        project.id,
+                                        phaseIds,
+                                        event.target.checked,
+                                      )
+                                    }
+                                  />
+                                  <Typography variant="body2" fontWeight={600}>
+                                    {phase.name}
+                                  </Typography>
+                                </Stack>
+                                <Collapse
+                                  in={isExpanded(phaseKey)}
+                                  timeout="auto"
+                                  unmountOnExit
+                                >
+                                  <Stack spacing={0.25} sx={assignTaskTaskListSx}>
+                                    {phase.categories.map(({ category, masters }) => {
+                                      const categoryKey = `${project.id}-${phase.name}-${category.id}`;
+                                      const categoryIds = masters.map(
+                                        (costMaster) => costMaster.id,
+                                      );
+                                      const categoryState = getSelectionState(
+                                        project.id,
+                                        categoryIds,
+                                      );
 
-                                  return (
-                                    <Box key={categoryKey}>
-                                      <Stack
-                                        direction="row"
-                                        alignItems="center"
-                                        spacing={0.5}
-                                      >
-                                        <IconButton
-                                          aria-label={`${expandedKeys.includes(categoryKey) ? "Collapse" : "Expand"} ${category.name ?? "category"}`}
-                                          aria-expanded={expandedKeys.includes(
-                                            categoryKey,
-                                          )}
-                                          onClick={() =>
-                                            toggleExpanded(categoryKey)
-                                          }
-                                        >
-                                          <RotatingChevron open={expandedKeys.includes(categoryKey)}>
-                                            <ExpandMoreOutlinedIcon />
-                                          </RotatingChevron>
-                                        </IconButton>
-                                        <Checkbox
-                                          checked={categoryState.checked}
-                                          indeterminate={
-                                            categoryState.indeterminate
-                                          }
-                                          onChange={(event) =>
-                                            setProjectSelection(
-                                              project.id,
-                                              categoryIds,
-                                              event.target.checked,
-                                            )
-                                          }
-                                        />
-                                        <Typography variant="body2">
-                                          {category.name}
-                                        </Typography>
-                                      </Stack>
-                                      <Collapse
-                                        in={expandedKeys.includes(categoryKey)}
-                                        timeout="auto"
-                                        unmountOnExit
-                                      >
-                                        <Stack sx={assignTaskNestedListSx}>
-                                          {(
-                                            costMastersByCategory.get(
-                                              category.id,
-                                            ) ?? []
-                                          ).map((costMaster) => (
-                                            <Stack
-                                              key={costMaster.id}
-                                              direction="row"
-                                              alignItems="center"
-                                              spacing={0.5}
+                                      return (
+                                        <Box key={categoryKey}>
+                                          <Stack
+                                            direction="row"
+                                            alignItems="center"
+                                            spacing={0.5}
+                                          >
+                                            <IconButton
+                                              aria-label={`${isExpanded(categoryKey) ? "Collapse" : "Expand"} ${category.name ?? "category"}`}
+                                              aria-expanded={isExpanded(categoryKey)}
+                                              onClick={() =>
+                                                toggleExpanded(categoryKey)
+                                              }
                                             >
-                                              <Checkbox
-                                                checked={(
-                                                  selectedByProject[
-                                                    project.id
-                                                  ] ?? []
-                                                ).includes(costMaster.id)}
-                                                onChange={(event) =>
-                                                  setProjectSelection(
-                                                    project.id,
-                                                    [costMaster.id],
-                                                    event.target.checked,
-                                                  )
-                                                }
-                                              />
-                                              <Typography
-                                                variant="body2"
-                                                color="text.secondary"
-                                              >
-                                                {costMaster.name}
-                                              </Typography>
+                                              <RotatingChevron open={isExpanded(categoryKey)}>
+                                                <ExpandMoreOutlinedIcon />
+                                              </RotatingChevron>
+                                            </IconButton>
+                                            <Checkbox
+                                              checked={categoryState.checked}
+                                              indeterminate={
+                                                categoryState.indeterminate
+                                              }
+                                              onChange={(event) =>
+                                                setProjectSelection(
+                                                  project.id,
+                                                  categoryIds,
+                                                  event.target.checked,
+                                                )
+                                              }
+                                            />
+                                            <Typography variant="body2">
+                                              {category.name}
+                                            </Typography>
+                                          </Stack>
+                                          <Collapse
+                                            in={isExpanded(categoryKey)}
+                                            timeout="auto"
+                                            unmountOnExit
+                                          >
+                                            <Stack sx={assignTaskNestedListSx}>
+                                              {masters.map((costMaster) => (
+                                                <Stack
+                                                  key={costMaster.id}
+                                                  direction="row"
+                                                  alignItems="center"
+                                                  spacing={0.5}
+                                                >
+                                                  <Checkbox
+                                                    checked={(
+                                                      selectedByProject[
+                                                        project.id
+                                                      ] ?? []
+                                                    ).includes(costMaster.id)}
+                                                    onChange={(event) =>
+                                                      setProjectSelection(
+                                                        project.id,
+                                                        [costMaster.id],
+                                                        event.target.checked,
+                                                      )
+                                                    }
+                                                  />
+                                                  <Typography
+                                                    variant="body2"
+                                                    color="text.secondary"
+                                                  >
+                                                    {costMaster.name}
+                                                  </Typography>
+                                                </Stack>
+                                              ))}
                                             </Stack>
-                                          ))}
-                                        </Stack>
-                                      </Collapse>
-                                    </Box>
-                                  );
-                                })}
-                              </Stack>
-                            </Collapse>
-                          </Box>
-                        );
-                      })}
-                    </Stack>
-                  </Collapse>
-                </Box>
-              );
-            })}
-          </Stack>
+                                          </Collapse>
+                                        </Box>
+                                      );
+                                    })}
+                                  </Stack>
+                                </Collapse>
+                              </Box>
+                            );
+                          })}
+                        </Stack>
+                      </Collapse>
+                    </Box>
+                  );
+                })}
+              </Stack>
+            )}
+          </>
         )}
       </DialogContent>
       <DialogActions>

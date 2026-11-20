@@ -2,10 +2,12 @@ import json
 from rest_framework import viewsets
 from rest_framework.views import APIView
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from rest_framework.response import Response
 from rest_framework.exceptions import ValidationError
 from rest_framework import status
 
+from core.notification_confirmation import NotificationConfirmationRequired
 from core.permissions import RoleBasedPermission
 from .models import Ticket,Ticket_File,Ticket_Log,Self_Ticket,Self_Ticket_Log
 from users.models import DepartmentManager
@@ -165,9 +167,12 @@ class TicketViewSet(DepartmentMixin, viewsets.ModelViewSet):
             )
             raise
     
+    @transaction.atomic
     def perform_create(self, serializer):
         try:
             serializer.save(creator=self.request.user)
+        except NotificationConfirmationRequired:
+            raise
         except Exception:
             logger.exception(
                 "Failed to create ticket by user '%s'.",
@@ -175,6 +180,7 @@ class TicketViewSet(DepartmentMixin, viewsets.ModelViewSet):
             )
             raise
 
+    @transaction.atomic
     def update(self, request, *args, **kwargs):
         """
         Overridden to ensure the request user is passed to the serializer 
@@ -192,7 +198,9 @@ class TicketViewSet(DepartmentMixin, viewsets.ModelViewSet):
                 id__in=deleted_ids,
                 ticket=instance,
             ):
-                ticket_file.file.delete(save=False)
+                transaction.on_commit(
+                    lambda file=ticket_file.file: file.delete(save=False), robust=True
+                )
                 ticket_file.delete()
             
             # We pass the request to the serializer so it knows WHO is making the change
@@ -201,7 +209,9 @@ class TicketViewSet(DepartmentMixin, viewsets.ModelViewSet):
             self.perform_update(serializer)
 
             return Response(serializer.data)
-        except Exception as e:
+        except NotificationConfirmationRequired:
+            raise
+        except Exception:
             logger.exception(
                 "Failed to update ticket '%s' (ID=%s) by user '%s'.",
                 instance.number,
@@ -230,6 +240,7 @@ class TicketViewSet(DepartmentMixin, viewsets.ModelViewSet):
 
         queryset = self.get_queryset()
         department_id = request.query_params.get("department_id")
+        print(department_id)
         start_date = parse_date(request.query_params.get("start_date", ""))
         end_date = parse_date(request.query_params.get("end_date", ""))
 
@@ -485,6 +496,10 @@ class TicketViewSet(DepartmentMixin, viewsets.ModelViewSet):
                     for d in departments
                     if d["department__name"]
                 },
+                "mapped_departments": list(
+                    Group.objects.filter(id__in=self.get_department_ids())
+                    .order_by("name").values("id", "name")
+                ),
                 "deptData": deptData,
                 "weekly_target_tickets": weekly_target_tickets
             }

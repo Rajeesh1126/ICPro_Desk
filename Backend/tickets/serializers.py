@@ -6,6 +6,7 @@ from django.contrib.auth import get_user_model
 from datetime import date
 from users.models import DepartmentManager
 from core.microsoftGraphAPI import send_mail
+from core.notification_confirmation import send_action_notification
 
 
 User = get_user_model()
@@ -143,14 +144,6 @@ class TicketSerializer(serializers.ModelSerializer):
             assigned_to = ticket.assigned_to
         )
 
-        # Attach files if provided
-        for attachment in attachments:
-            Ticket_File.objects.create(
-                ticket=ticket,
-                file=attachment,
-            )
-
-
         subject = "Ticket Registration - Your ticket with Ticket Id -"+ticket.number
         text_content = "Ticket created"
         content = f"On { date.today().strftime('%d-%m-%Y') } a new ticket with the below data has been created"
@@ -169,7 +162,15 @@ class TicketSerializer(serializers.ModelSerializer):
                                                 ticket.department,
                                                 ticket.assigned_to.first_name,
                                                 "Ticket is created")
-        send_mail(subject,html_content,[ticket.assigned_to.email])
+        send_action_notification(
+            self.context.get("request"), send_mail, subject, html_content, [ticket.assigned_to.email]
+        )
+
+        for attachment in attachments:
+            Ticket_File.objects.create(
+                ticket=ticket,
+                file=attachment,
+            )
 
         return ticket
 
@@ -183,12 +184,7 @@ class TicketSerializer(serializers.ModelSerializer):
         # Perform the actual update on the Ticket
         instance = super().update(instance, validated_data)
 
-        for attachment in attachments:
-            Ticket_File.objects.create(
-                ticket=instance,
-                file=attachment,
-            )
- 
+
         if old_status != new_status or new_status in ("in progress", "feedback provided"):
             # Logic: If authenticated, use that user. If not (Dev Mode), 
             # use User ID 3 as requested.
@@ -208,6 +204,8 @@ class TicketSerializer(serializers.ModelSerializer):
                 assigned_to = assigned_to
             )
 
+            assigned_email = getattr(assigned_to, "email", "")
+            assigned_name = getattr(assigned_to, "first_name", "")
             Receivermail = ""
             Receivername = ""
             content = ""
@@ -228,13 +226,13 @@ class TicketSerializer(serializers.ModelSerializer):
                 Heading = "Ticket Completed"
             elif new_status == "closed":
                 content = f"On { today }  the ticket with the below data has been reviewed and closed. Please find the KPI related with this ticket as attached !"
-                Receivermail = instance.assigned_to.email
-                Receivername = instance.assigned_to.first_name
+                Receivermail = assigned_email
+                Receivername = assigned_name
                 Heading = "Ticket Closed"
             elif new_status == "recall requested":
                 content = f"On { today } the ticket with the below data has been Requested to be recalled."
-                Receivermail = instance.assigned_to.email
-                Receivername = instance.assigned_to.first_name
+                Receivermail = assigned_email
+                Receivername = assigned_name
                 Heading = "Recall Requested"
             elif new_status == "recall successful":
                 content = f"On { today } the ticket with the below data - Recall has been completed."
@@ -242,7 +240,7 @@ class TicketSerializer(serializers.ModelSerializer):
                 Receivername = instance.creator.first_name
                 Heading = "Recall Successful"
             elif new_status == "accepted":
-                content = f"On { today } the ticket with the below data has been assigned to {instance.assigned_to.first_name} with the data as mentioned below."
+                content = f"On { today } the ticket with the below data has been assigned to {assigned_name} with the data as mentioned below."
                 Receivermail = instance.creator.email
                 Receivername = instance.creator.first_name
                 Heading = "Ticket Accepted"
@@ -253,13 +251,13 @@ class TicketSerializer(serializers.ModelSerializer):
                 Heading = "Ticket Assigned"
             elif new_status =="not-satisfied":
                 content = f"On { today } the ticket with the details below was marked as Not Satisfied."
-                Receivermail = instance.assigned_to.email
-                Receivername = instance.assigned_to.first_name
+                Receivermail = assigned_email
+                Receivername = assigned_name
                 Heading = "Not Satisfied"
             elif new_status =="cancelled":
                 content = f"On { today } the ticket with the details below has been cancelled."
-                Receivermail = instance.assigned_to.email
-                Receivername = instance.assigned_to.first_name
+                Receivermail = assigned_email
+                Receivername = assigned_name
                 Heading = "Ticket Cancelled"
             elif new_status =="in progress":
                 content = f"On {today}, the progress of the ticket with the details below has been updated. "
@@ -268,8 +266,8 @@ class TicketSerializer(serializers.ModelSerializer):
                 Heading = "Ticket In Progress"
             elif new_status =="feedback provided":
                 content = f"On {today}, the ticket creator has provided feedback on the ticket. Please review the comments below."
-                Receivermail = instance.assigned_to.email
-                Receivername = instance.assigned_to.first_name
+                Receivermail = assigned_email
+                Receivername = assigned_name
                 Heading = "Ticket Feedback Provided"
             elif new_status == "pending":
                 content = f"On {today}, the ticket was marked as pending. Please review the reason below."
@@ -283,8 +281,8 @@ class TicketSerializer(serializers.ModelSerializer):
                 Heading = "Target revised Requested"
             else:
                 content = f"On {today}, the ticket with the below data has been revised."
-                Receivermail = instance.assigned_to.email
-                Receivername = instance.assigned_to.first_name
+                Receivermail = assigned_email
+                Receivername = assigned_name
 
            
             html_content = ticketCreateEmailBody(Receivername,
@@ -299,14 +297,19 @@ class TicketSerializer(serializers.ModelSerializer):
                                                     instance.target_date.strftime("%d-%m-%Y"),
                                                     instance.est_hours,
                                                     instance.department,
-                                                    instance.assigned_to.first_name,
+                                                    assigned_name,
                                                     remarks)
-            send_mail(subject,html_content,[Receivermail])
+            send_action_notification(
+                self.context.get("request"), send_mail, subject, html_content, [Receivermail]
+            )
         else:
             logLatest = Ticket_Log.objects.filter(ticket=instance).order_by('-created_at').first()
             if logLatest:
                 logLatest.assigned_to = assigned_to
                 logLatest.save(update_fields=['assigned_to'])
+        for attachment in attachments:
+            Ticket_File.objects.create(ticket=instance, file=attachment)
+
         return instance
 
 class TicketSummarySerializer(serializers.Serializer):

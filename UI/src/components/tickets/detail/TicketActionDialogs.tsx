@@ -36,7 +36,7 @@ interface TicketActionDialogsProps {
   ticket: TicketData;
   users: UserSummary[];
   /** Change the ticket's status; resolves once the request finishes. */
-  onStatusChange: (status: string, extras?: StatusChangeExtras) => Promise<void>;
+  onStatusChange: (status: string, extras?: StatusChangeExtras) => Promise<boolean>;
 }
 
 /**
@@ -57,11 +57,21 @@ export default function TicketActionDialogs({
   const [ratingGuideOpen, setRatingGuideOpen] = useState<boolean>(false);
   const [reassignTo, setReassignTo] = useState<string>("");
   const [estimatedHours, setEstimatedHours] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
   const requiresEstimatedHours = Number(ticket.est_hours) === 0;
 
-  const confirm = (status: string, extras?: StatusChangeExtras) => {
-    void onStatusChange(status, extras);
-    onClose();
+  const confirm = async (status: string, extras?: StatusChangeExtras) => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      if (await onStatusChange(status, extras)) onClose();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const close = () => {
+    if (!saving) onClose();
   };
 
   // ---- Actions that need a written reason ------------------------------------
@@ -71,14 +81,14 @@ export default function TicketActionDialogs({
     return (
       <ConfirmDialog
         open={open}
-        onClose={onClose}
+        onClose={close}
         onConfirm={() => confirm(config.status, { remarks: reason.trim() })}
         title={config.title}
         description={config.description}
         confirmLabel={config.confirmLabel}
         confirmColor={config.tone}
         confirmIcon={ConfirmIcon ? <ConfirmIcon /> : undefined}
-        confirmDisabled={!reason.trim()}
+        confirmDisabled={saving || !reason.trim()}
       >
         <TextField
           autoFocus
@@ -100,7 +110,7 @@ export default function TicketActionDialogs({
       return (
         <ConfirmDialog
           open={open}
-          onClose={onClose}
+          onClose={close}
           // The confirm button stays disabled until a rating is chosen; the
           // hint under the stars says why.
           onConfirm={() => {
@@ -110,7 +120,7 @@ export default function TicketActionDialogs({
           confirmLabel="Confirm & Close"
           confirmColor="primary"
           confirmIcon={<TaskAltOutlinedIcon />}
-          confirmDisabled={!rating}
+          confirmDisabled={saving || !rating}
           titleAdornment={
             <IconButton onClick={() => setRatingGuideOpen(true)} aria-label="Open rating guide">
               <InfoOutlinedIcon fontSize="small" />
@@ -141,7 +151,7 @@ export default function TicketActionDialogs({
       return (
         <ConfirmDialog
           open={open}
-          onClose={onClose}
+          onClose={close}
           onConfirm={() => {
             if (!requiresEstimatedHours) confirm("accepted");
             else if (estimatedHours !== null) confirm("accepted", { est_hours: estimatedHours });
@@ -156,7 +166,7 @@ export default function TicketActionDialogs({
           confirmLabel="Confirm Accept"
           confirmColor="success"
           confirmIcon={<CheckCircleOutlinedIcon />}
-          confirmDisabled={requiresEstimatedHours && Number(estimatedHours) <= 0}
+          confirmDisabled={saving || (requiresEstimatedHours && Number(estimatedHours) <= 0)}
         >
           {requiresEstimatedHours && (
             <Grid size={{ xs: 12, md: 4 }}>
@@ -176,10 +186,11 @@ export default function TicketActionDialogs({
       return (
         <ConfirmDialog
           open={open}
-          onClose={onClose}
+          onClose={close}
           onConfirm={() => confirm("assigned", reassignTo ? { assigned_to: reassignTo } : undefined)}
           title="Reassign Ticket"
           description="Please select a person for reassignment."
+          confirmDisabled={saving}
           confirmLabel="Confirm Reassign"
           confirmColor="secondary"
           confirmIcon={<PersonAddAltOutlinedIcon />}
@@ -204,11 +215,9 @@ export default function TicketActionDialogs({
       return (
         <ConfirmDialog
           open={open}
-          onClose={onClose}
-          onConfirm={async () => {
-            await onStatusChange("completed");
-            onClose();
-          }}
+          onClose={close}
+          onConfirm={() => confirm("completed")}
+          confirmDisabled={saving}
           title="Confirm Completion"
           description="This action will mark the ticket as completed. Do you want to continue?"
           confirmLabel="Confirm"
@@ -221,11 +230,9 @@ export default function TicketActionDialogs({
       return (
         <ConfirmDialog
           open={open}
-          onClose={onClose}
-          onConfirm={async () => {
-            await onStatusChange("recall successful");
-            onClose();
-          }}
+          onClose={close}
+          onConfirm={() => confirm("recall successful")}
+          confirmDisabled={saving}
           title="Confirm Recall"
           description="This will recall the ticket and move it to the closed state. The ticket will no longer appear as active work."
           confirmLabel="Recall and close ticket"

@@ -231,6 +231,9 @@ class TimesheetReminderTests(APITestCase):
 
 class TimesheetEntryAPITests(APITestCase):
     def setUp(self):
+        mail_patch = patch('api.services.timesheet_notifications.send_mail')
+        self.send_mail = mail_patch.start()
+        self.addCleanup(mail_patch.stop)
         self.user = User.objects.create_user(username='timesheet_user', email='timesheet@example.com', password='Pass123!')
         self.manager = User.objects.create_user(username='manager_user', email='manager@example.com', password='Pass123!')
         self.client.force_authenticate(user=self.user)
@@ -281,6 +284,96 @@ class TimesheetEntryAPITests(APITestCase):
                 task_obj__name='Leave',
             ).exists()
         )
+
+    def test_email_failure_rolls_back_submission_and_confirm_skips_email(self):
+        self.send_mail.side_effect = TimeoutError
+        url = '/api/timesheet-entries/submit/'
+        payload = {
+            'week_start': '2026-08-03',
+            'entries': [
+                {'assignId': self.assigned_task.id, 'date': '2026-08-03', 'hours': 28800},
+                {'assignId': self.assigned_task.id, 'date': '2026-08-04', 'hours': 28800},
+                {'assignId': self.assigned_task.id, 'date': '2026-08-05', 'hours': 28800},
+                {'assignId': self.assigned_task.id, 'date': '2026-08-06', 'hours': 28800},
+                {'assignId': self.assigned_task.id, 'date': '2026-08-07', 'hours': 28800},
+            ],
+        }
+
+        response = self.client.post(url, payload, format='json')
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT, response.data)
+        self.assertFalse(TimesheetWeekLog.objects.filter(uid=self.user).exists())
+        self.assertEqual(Submission.objects.get(assignId=self.assigned_task, date=date(2026, 8, 3)).hours, 14400)
+
+        response = self.client.post(
+            url, payload, format='json', HTTP_X_SKIP_EMAIL_NOTIFICATION='true'
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertTrue(TimesheetWeekLog.objects.filter(uid=self.user, timesheet_status='Submitted').exists())
+        self.send_mail.assert_called_once()
+
+    def test_email_failure_rolls_back_unlock_request_and_confirm_skips_email(self):
+        UserProfile.objects.update_or_create(user=self.user, defaults={'reporting_to': self.manager})
+        self.send_mail.side_effect = TimeoutError
+        url = '/api/timesheet-week-logs/request-unlock/'
+        payload = {'week_start': '2026-08-03', 'unlock_reason': 'Missed Friday entry'}
+
+        response = self.client.post(url, payload, format='json')
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT, response.data)
+        self.assertFalse(TimesheetWeekLog.objects.filter(uid=self.user).exists())
+
+        response = self.client.post(
+            url, payload, format='json', HTTP_X_SKIP_EMAIL_NOTIFICATION='true'
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertTrue(TimesheetWeekLog.objects.filter(uid=self.user, timesheet_status='Requested').exists())
+        self.send_mail.assert_called_once()
+
+    def test_email_failure_rolls_back_unlock_decision_and_confirm_skips_email(self):
+        week_log = TimesheetWeekLog.objects.create(
+            uid=self.user, weekyear=2026, weeknumber=32, timesheet_status='Requested',
+        )
+        self.client.force_authenticate(user=self.manager)
+        self.send_mail.side_effect = TimeoutError
+        url = f'/api/timesheet-week-logs/{week_log.pk}/'
+        payload = {'timesheet_status': 'Unlocked'}
+
+        response = self.client.patch(url, payload, format='json')
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT, response.data)
+        week_log.refresh_from_db()
+        self.assertEqual(week_log.timesheet_status, 'Requested')
+
+        response = self.client.patch(
+            url, payload, format='json', HTTP_X_SKIP_EMAIL_NOTIFICATION='true'
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        week_log.refresh_from_db()
+        self.assertEqual(week_log.timesheet_status, 'Unlocked')
+        self.send_mail.assert_called_once()
+
+    def test_email_failure_rolls_back_rejection_and_confirm_skips_email(self):
+        self.client.force_authenticate(user=self.manager)
+        self.send_mail.side_effect = TimeoutError
+        url = '/api/approval-detail-data/'
+        payload = {
+            'weekStart': '2026-08-03',
+            'employeeId': self.user.pk,
+            'assignId': self.assigned_task.pk,
+            'action': 'Rejected',
+            'rating': 1,
+            'comments': 'Please correct the hours.',
+        }
+
+        response = self.client.patch(url, payload, format='json')
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT, response.data)
+        submissions = Submission.objects.filter(assignId=self.assigned_task)
+        self.assertFalse(submissions.filter(status='Rejected').exists())
+
+        response = self.client.patch(
+            url, payload, format='json', HTTP_X_SKIP_EMAIL_NOTIFICATION='true'
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(submissions.filter(status='Rejected').count(), 2)
+        self.send_mail.assert_called_once()
 
     def test_submit_endpoint_saves_entries_and_weekly_status(self):
         response = self.client.post(

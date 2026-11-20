@@ -22,7 +22,8 @@ def get_graph_app():
         _app = ConfidentialClientApplication(
             CLIENT_ID,
             authority=AUTHORITY,
-            client_credential=CLIENT_SECRET
+            client_credential=CLIENT_SECRET,
+            timeout=10,
         )
 
     return _app
@@ -86,8 +87,12 @@ def send_mail(subject, html, recipients):
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json"
         },
-        json=payload
+        json=payload,
+        timeout=10,
+        allow_redirects=False,
     )
 
     response.raise_for_status()
+    if response.status_code != 202:
+        raise requests.HTTPError(f"Unexpected Graph sendMail status: {response.status_code}")
     return response.status_code

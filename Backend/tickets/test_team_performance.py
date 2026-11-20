@@ -1,10 +1,10 @@
 from datetime import date
 
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Permission
+from django.contrib.auth.models import Group, Permission
 from rest_framework.test import APITestCase
 
-from users.models import Role, UserProfile
+from users.models import DepartmentManager, Role, UserProfile
 from .models import Self_Ticket, SelfTicketOccurrence, Ticket
 
 User = get_user_model()
@@ -63,6 +63,22 @@ class TeamPerformanceTests(APITestCase):
         self.assertEqual(response.data['total'], 2)
         self.assertEqual({item['number'] for item in response.data['work_items']},
                          {expected_ticket.number, expected_task.number})
+
+    def test_employee_departments_are_limited_to_logged_in_user_mappings(self):
+        managed = Group.objects.create(name='Managed')
+        executive = Group.objects.create(name='Executive')
+        unrelated = Group.objects.create(name='Unrelated')
+        DepartmentManager.objects.create(department=managed, manager=self.manager)
+        self.manager.groups.add(executive)
+        self.employee.groups.add(managed, executive, unrelated)
+        self.manager.profile.exe_role = True
+        self.manager.profile.save(update_fields=['exe_role'])
+        response = self.report(include_executive='true')
+        employee = next(row for row in response.data['employees'] if row['id'] == self.employee.id)
+        self.assertEqual({row['id'] for row in employee['departments']}, {managed.id, executive.id})
+        response = self.report(include_executive='false')
+        employee = next(row for row in response.data['employees'] if row['id'] == self.employee.id)
+        self.assertEqual(employee['departments'], [{'id': managed.id, 'name': managed.name}])
 
     def test_completion_bars_and_status_totals_match_due_items(self):
         self.ticket(current_status='closed')

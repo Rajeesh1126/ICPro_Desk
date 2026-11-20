@@ -20,6 +20,7 @@ import LoginOutlinedIcon from "@mui/icons-material/LoginOutlined";
 import api from "@/api/axios";
 import { queryClient } from "@/api/queryClient";
 import { getErrorStatus } from "@/utils/errorUtils";
+import { defaultLandingPath } from "@/utils/permissions";
 import AuthCardHeader from "@/components/common/AuthCardHeader";
 import { AnimatedCollapse, FadeIn, StaggerContainer, StaggerItem } from "@/animations/MotionPrimitives";
 import {
@@ -28,6 +29,7 @@ import {
   RETURN_TO_PARAM,
   SESSION_EXPIRED_PARAM,
   SESSION_EXPIRED_VALUE,
+  startSessionActivity,
 } from "@/api/session";
 import {
   authSubmitButtonSx,
@@ -106,7 +108,11 @@ export default function Login() {
         "permissions",
         JSON.stringify(response.data.permissions ?? []),
       );
-      navigate(returnTo ?? "/Home", { replace: true });
+      // The idle window starts at sign-in. Without this, a stale activity
+      // time (e.g. the sign-in page left open after an idle logout) made the
+      // route guard expire the brand-new session at once.
+      startSessionActivity();
+      navigate(returnTo ?? defaultLandingPath(), { replace: true });
     } catch (requestError: unknown) {
       const status = getErrorStatus(requestError);
       setError(
@@ -124,7 +130,7 @@ export default function Login() {
 
   // Already signed in (e.g. opened "/" or used Back): skip the form.
   if (hasActiveSession()) {
-    return <Navigate to={returnTo ?? "/Home"} replace />;
+    return <Navigate to={returnTo ?? defaultLandingPath()} replace />;
   }
 
   return (

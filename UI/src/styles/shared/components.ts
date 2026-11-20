@@ -233,6 +233,22 @@ export const assignTaskContentSx = (hasTree: boolean) => ({
   overflow: "auto",
 }) satisfies SxProps<Theme>;
 
+/** Search row pinned above the project tree while it scrolls. */
+export const assignTaskSearchBarSx = {
+  position: "sticky",
+  top: 0,
+  zIndex: 1,
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  flexWrap: "wrap",
+  gap: 1,
+  pb: 1,
+  mb: 0.5,
+  bgcolor: "background.paper",
+  "& .MuiTextField-root": { width: { xs: "100%", sm: 320 } },
+} satisfies SxProps<Theme>;
+
 /** Shared assign task loading  styles style or helper for the related interface. */
 export const assignTaskLoadingSx = {
   py: 6,

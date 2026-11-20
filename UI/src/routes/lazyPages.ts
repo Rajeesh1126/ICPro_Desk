@@ -1,4 +1,5 @@
 import { lazy, type ComponentType } from "react";
+import { isStaleBuildError, reloadForNewBuild } from "@/utils/staleBuild";
 
 type PageModule = { default: ComponentType };
 
@@ -13,6 +14,11 @@ function lazyPage(loader: () => Promise<PageModule>) {
     promise ??= loader().catch(
       (error) => {
         promise = undefined; // allow a retry after a failed chunk download
+        // A file from an older deploy: reload to the current build instead
+        // of showing an error. Keep the page pending while the reload starts.
+        if (isStaleBuildError(error) && reloadForNewBuild()) {
+          return new Promise<PageModule>(() => {});
+        }
         throw error;
       },
     );
@@ -61,7 +67,8 @@ export const TimesheetLogs = lazyPage(() => import("@/pages/timesheet/TimesheetL
 export const TimesheetAnalysis = lazyPage(() => import("@/pages/timesheet/TimesheetAnalysis.tsx"));
 
 const pagesByPath: Record<string, { preload: () => Promise<PageModule> }> = {
-  "/Home": Landing,
+  "/Home": ICProCalendar,
+  "/Home/BudgetSummary": Landing,
   "/Home/Dashboard": Dashboard,
   "/Home/TeamAnalysis": TeamAnalysis,
   "/Home/Tickets": Tickets,
@@ -72,7 +79,6 @@ const pagesByPath: Record<string, { preload: () => Promise<PageModule> }> = {
   "/Home/TimesheetLogs": TimesheetLogs,
   "/Home/TimesheetAnalysis": TimesheetAnalysis,
   "/Home/Documents": Documents,
-  "/Home/ICProCalendar": ICProCalendar,
   "/Home/Suggestions": Suggestions,
   "/Home/LessonLearnt": LessonLearnt,
   "/Home/Users": Users,

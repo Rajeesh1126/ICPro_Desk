@@ -38,6 +38,7 @@ export const getPresetRange = (preset: Exclude<DatePreset, "custom">): DateRange
 /** TEAM_SUMMARY_URL declaration used across the frontend. */
 export const TEAM_SUMMARY_URL = "/summary/";
 
+
 /** Params for the Team Analysis summary; one cache entry per date range. */
 export const teamSummaryParams = (range: DateRange, departmentId?: number) => ({
   include_executive: true,
@@ -61,6 +62,7 @@ type TicketSummary = {
   departments: Record<string, number>;
   weekly_target_tickets: TicketData[];
   deptData: DepartmentLoad[];
+  mapped_departments: { id: number; name: string }[];
 };
 
 type TeamReportRow = {
@@ -113,7 +115,7 @@ const countProgress = (rows: TeamReportRow[]): PerformanceCount => {
  */
 export function useTeamAnalysis(range: DateRange) {
   const summaryQuery = useApiQuery<Partial<TicketSummary>>(TEAM_SUMMARY_URL, teamSummaryParams(range));
-  const departments = useMemo(() => summaryQuery.data?.deptData ?? [], [summaryQuery.data]);
+  const departments = useMemo(() => summaryQuery.data?.mapped_departments ?? [], [summaryQuery.data]);
 
   const reportQueries = useQueries({
     queries: departments.map((department) => {
@@ -127,6 +129,7 @@ export function useTeamAnalysis(range: DateRange) {
   });
 
   const reportsData = reportQueries.map((query) => query.data);
+
   const reportsKey = reportQueries.map((query) => query.dataUpdatedAt).join(",");
 
   const result = useMemo(() => {

@@ -82,9 +82,12 @@ export default function TicketDetailModal({
           type: "success",
           message: STATUS_MESSAGES[status] ?? "Ticket updated successfully.",
         });
+        return true;
       }
+      return false;
     } catch {
       // The shared request error UI handles failures.
+      return false;
     }
   };
 

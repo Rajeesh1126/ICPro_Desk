@@ -109,10 +109,14 @@ export function msUntilTokenExpiry(token = localStorage.getItem("accessToken")) 
     }
 }
 
-/** Access is usable now, or a valid refresh token can recover the session. */
+/**
+ * Access is usable now, or a valid refresh token can recover the session.
+ * Tokens are checked first so a signed-out visit (the sign-in page) never
+ * stamps an idle-activity time for a session that does not exist yet.
+ */
 export const hasActiveSession = () =>
-    msUntilIdleExpiry() > 0 &&
-    (msUntilTokenExpiry() > 0 || msUntilTokenExpiry(localStorage.getItem("refreshToken")) > 0);
+    (msUntilTokenExpiry() > 0 || msUntilTokenExpiry(localStorage.getItem("refreshToken")) > 0) &&
+    msUntilIdleExpiry() > 0;
 
 let refreshPromise: Promise<string> | null = null;
 

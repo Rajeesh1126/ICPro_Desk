@@ -18,3 +18,17 @@ export const showGlobalError = (
 ) => {
     showErrorCallback?.(message, title);
 };
+
+type EmailConfirmationHandler = (resolve: (proceed: boolean) => void) => void;
+
+let emailConfirmationHandler: EmailConfirmationHandler | undefined;
+
+export const registerEmailConfirmationHandler = (handler?: EmailConfirmationHandler) => {
+    emailConfirmationHandler = handler;
+};
+
+export const confirmWithoutEmail = () =>
+    new Promise<boolean>((resolve) => {
+        if (emailConfirmationHandler) emailConfirmationHandler(resolve);
+        else resolve(false);
+    });

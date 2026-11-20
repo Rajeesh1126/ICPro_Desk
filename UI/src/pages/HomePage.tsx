@@ -118,18 +118,19 @@ type SidebarPage = {
 };
 
 const pages: readonly SidebarPage[] = [
-  {
-    label: "Home",
-    path: "/Home",
-    icon: <DashboardOutlinedIcon />,
-    activeIcon: <DashboardIcon />,
-  },
+  
   {
     label: "ICPro Calendar",
-    path: "/Home/ICProCalendar",
+    path: "/Home",
     icon: <CalendarMonthOutlinedIcon />,
     activeIcon: <CalendarMonthIcon />,
     // codeName: "view_calendarentry",
+  },
+  {
+    label: "Budget Summary",
+    path: "/Home/BudgetSummary",
+    icon: <DashboardOutlinedIcon />,
+    activeIcon: <DashboardIcon />,
   },
   {
     label: "Do List",
@@ -267,7 +268,7 @@ const pages: readonly SidebarPage[] = [
 /** Preload a page's code and, for the busiest dashboard, its default data. */
 function warmRoute(path: string) {
   preloadRoute(path);
-  if (path === "/Home") {
+  if (path === "/Home/BudgetSummary") {
     void prefetchApi("/erp/quotations/budget-summary/");
   } else if (path === "/Home/Dashboard") {
     void prefetchTeamSummary();

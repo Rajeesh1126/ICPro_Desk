@@ -1,6 +1,6 @@
 import axios from "axios";
 import { jwtDecode } from "jwt-decode";
-import { showGlobalError } from "@/api/errorDialogService";
+import { confirmWithoutEmail, showGlobalError } from "@/api/errorDialogService";
 import { formatValidationErrors } from "@/utils/errorUtils";
 import { expireSession, refreshAccessToken, requireActiveSession } from "@/api/session";
 import { invalidateAfterMutation } from "@/api/queryClient";
@@ -92,6 +92,19 @@ api.interceptors.response.use(
             }
             expireSession();
             return Promise.reject(error);
+        }
+
+        if (
+            status === 409 && !isRead && error.config &&
+            error.response.data?.code === "notification_confirmation_required" &&
+            error.config.headers?.get("X-Skip-Email-Notification") !== "true"
+        ) {
+            const proceed = await confirmWithoutEmail();
+            if (!proceed || error.config.signal?.aborted) {
+                throw new axios.CanceledError("Action canceled");
+            }
+            error.config.headers.set("X-Skip-Email-Notification", "true");
+            return api.request(error.config);
         }
 
         if (error.config?.handleErrorsLocally) return Promise.reject(error);

@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent,
   type ReactNode,
 } from "react";
 import {
@@ -89,6 +90,8 @@ import {
   calendarCountSx,
   calendarDayNumberSx,
   calendarGridSx,
+  calendarGridFitSx,
+  calendarDayCountSx,
   calendarGroupHeadingSx,
   calendarHeadingSx,
   calendarMoreSx,
@@ -314,6 +317,8 @@ type CalendarMeta = {
   itemLabelOf: (item: CalendarItem) => string;
   /** Optional replacement for the default assignee + target date line. */
   agendaMetaOf?: (item: CalendarItem) => string | null | undefined;
+  /** Replaces the whole agenda row body (the row stays one button). */
+  agendaContentOf?: (item: CalendarItem) => ReactNode;
   /** Wording for dated items, e.g. "due" or "scheduled". */
   dateVerb: string;
   /** Date context announced by the grid, e.g. "target date" or "date". */
@@ -426,12 +431,17 @@ function CalendarAgendaRow({
   onOpen: (ticket: CalendarTicket) => void;
 }) {
   const meta = useContext(CalendarMetaContext);
+  const rowProps = {
+    onClick: () => onOpen(ticket),
+    "aria-label": `${meta.itemLabelOf(ticket)}: ${ticket.task}. ${ticketStateText(ticket, meta)}. Open details`,
+    sx: calendarAgendaRowSx,
+  };
+  // A page may supply its own row body; the row itself stays the same button.
+  if (meta.agendaContentOf) {
+    return <ButtonBase {...rowProps}>{meta.agendaContentOf(ticket)}</ButtonBase>;
+  }
   return (
-    <ButtonBase
-      onClick={() => onOpen(ticket)}
-      aria-label={`${meta.itemLabelOf(ticket)}: ${ticket.task}. ${ticketStateText(ticket, meta)}. Open details`}
-      sx={calendarAgendaRowSx}
-    >
+    <ButtonBase {...rowProps}>
       <Box sx={calendarAgendaTitleSx}>
         <Box component="span" sx={calendarAgendaNumberSx}>
           {ticket.number}
@@ -517,6 +527,8 @@ export function TicketCalendar<T extends CalendarItem>({
   dateLabel = "target date",
   showPriority = true,
   overdueJump = 0,
+  fitHeight = false,
+  agendaContentOf,
 }: {
   tickets: T[];
   loading?: boolean;
@@ -544,6 +556,13 @@ export function TicketCalendar<T extends CalendarItem>({
   showPriority?: boolean;
   /** Bumped by the page's header "Overdue" button to go to the earliest overdue date. */
   overdueJump?: number;
+  /**
+   * At lg+, size the six weeks to the space available (no inner scroll) and
+   * show as many previews per day as fit: two, one, or just a count.
+   */
+  fitHeight?: boolean;
+  /** Page-specific body for agenda rows (day panel and "+N more" list). */
+  agendaContentOf?: (item: T) => ReactNode;
 }) {
   const onOpen = (item: CalendarTicket) => onOpenItem(item as T);
   const meta = useMemo<CalendarMeta>(
@@ -554,6 +573,9 @@ export function TicketCalendar<T extends CalendarItem>({
         : (item) => `${capitalise(noun)} ${item.number}`,
       agendaMetaOf: agendaMetaOf
         ? (item) => agendaMetaOf(item as T)
+        : undefined,
+      agendaContentOf: agendaContentOf
+        ? (item) => agendaContentOf(item as T)
         : undefined,
       dateVerb,
       dateLabel,
@@ -569,6 +591,7 @@ export function TicketCalendar<T extends CalendarItem>({
       isOverdue,
       itemLabelOf,
       agendaMetaOf,
+      agendaContentOf,
       dateVerb,
       dateLabel,
       showPriority,
@@ -577,6 +600,10 @@ export function TicketCalendar<T extends CalendarItem>({
   const theme = useTheme();
   // Phones: a compact month (counts only) or the Agenda — never tiny chips.
   const compact = useMediaQuery(theme.breakpoints.down("sm"));
+  const wide = useMediaQuery(theme.breakpoints.up("lg"));
+  const fit = fitHeight && wide;
+  const gridRef = useRef<HTMLDivElement>(null);
+  const [weekHeight, setWeekHeight] = useState<number | null>(null);
   const today = todayCalendarDay();
   const todayKey = calendarKey(today);
 
@@ -667,6 +694,27 @@ export function TicketCalendar<T extends CalendarItem>({
     cellRefs.current.get(pendingFocus.current)?.focus();
     pendingFocus.current = null;
   });
+
+  // Fit mode: watch one week row's height to choose the preview density.
+  useEffect(() => {
+    const grid = gridRef.current;
+    if (!fit || !grid) return;
+    const week = grid.querySelectorAll<HTMLElement>("[role='row']")[1];
+    if (!week) return;
+    const observer = new ResizeObserver(([entry]) =>
+      setWeekHeight(Math.round(entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height)),
+    );
+    observer.observe(week);
+    return () => observer.disconnect();
+  }, [fit, loading, error]);
+  // Cell = 4px padding + 24px day row, then 29px per preview row (4px gap + 25px).
+  const dayChips = !fit || weekHeight === null
+    ? MAX_DAY_CHIPS
+    : weekHeight >= 90
+      ? 2
+      : weekHeight >= 61
+        ? 1
+        : 0;
 
   const selectDay = (day: CalendarDay, focus = false) => {
     setSelected(day);
@@ -804,9 +852,10 @@ export function TicketCalendar<T extends CalendarItem>({
 
         <Box sx={calendarBodySx}>
           <Box
+            ref={gridRef}
             role="grid"
             aria-label={`${capitalise(pluralNoun(noun))} by ${dateLabel}, ${monthLabel}`}
-            sx={calendarGridSx}
+            sx={fit ? calendarGridFitSx : calendarGridSx}
           >
             <Box role="row" sx={calendarWeekRowSx}>
               {CALENDAR_WEEKDAYS.map((weekday) => (
@@ -824,11 +873,24 @@ export function TicketCalendar<T extends CalendarItem>({
               <Box key={week[0].key} role="row" sx={calendarWeekRowSx}>
                 {week.map((day) => {
                   const list = byDate.get(day.key) ?? [];
-                  // Two preview rows at most: two tickets, or one plus "+N more".
+                  // Up to `dayChips` preview rows: that many items, or one
+                  // fewer plus "+N more". Zero rows: a count beside the date.
                   const previews =
-                    list.length > MAX_DAY_CHIPS
-                      ? list.slice(0, MAX_DAY_CHIPS - 1)
-                      : list;
+                    dayChips === 0
+                      ? []
+                      : list.length > dayChips
+                        ? list.slice(0, dayChips - 1)
+                        : list;
+                  const openMore = (event: MouseEvent<HTMLElement>) => {
+                    event.stopPropagation();
+                    selectDay(day);
+                    setMore({ anchor: event.currentTarget, key: day.key, day });
+                  };
+                  const moreLabel = `Show all ${plural(list.length, noun)} ${dateVerb} ${formatDayLong(
+                    day.year,
+                    day.month,
+                    day.day,
+                  )}`;
                   const isSelected = day.key === selectedKey;
                   const isToday = day.key === todayKey;
                   return (
@@ -869,6 +931,17 @@ export function TicketCalendar<T extends CalendarItem>({
                           {day.day}
                         </Box>
                         <Box sx={calendarCellActionsSx}>
+                          {!compact && dayChips === 0 && list.length > 0 && (
+                            <ButtonBase
+                              aria-haspopup="dialog"
+                              aria-label={moreLabel}
+                              onClick={openMore}
+                              onKeyDown={(event) => event.stopPropagation()}
+                              sx={calendarDayCountSx}
+                            >
+                              {list.length}
+                            </ButtonBase>
+                          )}
                           {onCreate && !compact && day.key >= todayKey && (
                             <Tooltip title={`Create ${noun}`}>
                               <IconButton
@@ -909,27 +982,17 @@ export function TicketCalendar<T extends CalendarItem>({
                               onOpen={onOpen}
                             />
                           ))}
-                          {list.length > previews.length && (
+                          {dayChips > 0 && list.length > previews.length && (
                             <ButtonBase
                               aria-haspopup="dialog"
-                              aria-label={`Show all ${plural(list.length, noun)} ${dateVerb} ${formatDayLong(
-                                day.year,
-                                day.month,
-                                day.day,
-                              )}`}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                selectDay(day);
-                                setMore({
-                                  anchor: event.currentTarget,
-                                  key: day.key,
-                                  day,
-                                });
-                              }}
+                              aria-label={moreLabel}
+                              onClick={openMore}
                               onKeyDown={(event) => event.stopPropagation()}
                               sx={calendarMoreSx}
                             >
-                              +{list.length - previews.length} more
+                              {previews.length
+                                ? `+${list.length - previews.length} more`
+                                : plural(list.length, noun)}
                             </ButtonBase>
                           )}
                         </>

@@ -3,6 +3,7 @@ import { getPresetRange, type DateRange } from "@/pages/tickets/teamSummaryQuery
 
 export const TEAM_PERFORMANCE_URL = "/team-performance/";
 export const teamPerformanceParams = (range: DateRange) => ({
+  include_executive: true,
   start_date: range.startDate, end_date: range.endDate,
 });
 export const prefetchTeamPerformance = () =>
@@ -12,6 +13,7 @@ export type PerformanceCount = { total: number; completed: number; progress: num
 export type EmployeePerformance = PerformanceCount & {
   id: number; name: string; username: string; count: number;
   worklet: PerformanceCount; dolist: PerformanceCount;
+  departments?: { id: number; name: string }[];
 };
 export type EmployeeWorkItem = {
   id: string; employee_id: number; kind: "Work Let" | "Do List";

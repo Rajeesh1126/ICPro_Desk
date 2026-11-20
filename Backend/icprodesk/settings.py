@@ -212,7 +212,7 @@ FRONTEND_RESET_PASSWORD_URL = os.getenv(
 
 TIMESHEET_EXCLUDED_ROLE_NAMES = [
     role.strip()
-    for role in os.getenv('TIMESHEET_EXCLUDED_ROLE_NAMES', 'SuperAdmin,President & CEO,Consultant,External Employee,Director').split(',')
+    for role in os.getenv('TIMESHEET_EXCLUDED_ROLE_NAMES', 'SuperAdmin,President & CEO,Consultant,External Employee,Director, Human Resources').split(',')
     if role.strip()
 ]
 
@@ -222,8 +222,8 @@ SELF_TICKET_REMINDER_MINUTE = int(os.getenv('SELF_TICKET_REMINDER_MINUTE', '0'))
 REMINDER_SCHEDULER_TIME_ZONE = os.getenv('REMINDER_SCHEDULER_TIME_ZONE', 'Asia/Kolkata')
 
 TIMESHEET_DAILY_REMINDER_DAY_OF_WEEK = os.getenv('TIMESHEET_DAILY_REMINDER_DAY_OF_WEEK', 'tue-fri')
-TIMESHEET_DAILY_REMINDER_HOUR = int(os.getenv('TIMESHEET_DAILY_REMINDER_HOUR', '10'))
-TIMESHEET_DAILY_REMINDER_MINUTE = int(os.getenv('TIMESHEET_DAILY_REMINDER_MINUTE', '0'))
+TIMESHEET_DAILY_REMINDER_HOUR = int(os.getenv('TIMESHEET_DAILY_REMINDER_HOUR', '18'))
+TIMESHEET_DAILY_REMINDER_MINUTE = int(os.getenv('TIMESHEET_DAILY_REMINDER_MINUTE', '14'))
 
 TIMESHEET_WEEKLY_REMINDER_DAY_OF_WEEK = os.getenv('TIMESHEET_WEEKLY_REMINDER_DAY_OF_WEEK', 'fri')
 TIMESHEET_WEEKLY_REMINDER_HOUR = int(os.getenv('TIMESHEET_WEEKLY_REMINDER_HOUR', '17'))
@@ -263,6 +263,7 @@ CORS_ALLOW_HEADERS = [
     "user-agent",
     "x-csrftoken",
     "x-requested-with",
+    "x-skip-email-notification",
 ]
 
 CSRF_TRUSTED_ORIGINS = [

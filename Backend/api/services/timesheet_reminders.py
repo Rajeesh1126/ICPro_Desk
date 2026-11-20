@@ -29,6 +29,7 @@ def excluded_timesheet_role_names():
 
 def exclude_timesheet_roles(queryset):
     role_names = excluded_timesheet_role_names()
+    print(f"Excluding roles: {role_names}")
     if not role_names:
         return queryset
 
@@ -87,16 +88,16 @@ def send_daily_timesheet_reminders(today=None, force=False):
     reminded_users = []
 
     for user in users_missing_daily_timesheet(missed_date):
-        send_mail(
-            f'Timesheet reminder - {format_date(missed_date, "d-m-Y")}',
-            (
-                f'<p>Hello {escape(_display_name(user))},</p>'
-                f'<p>You have not filled your timesheet for {format_date(missed_date, "d-M-Y")}.</p>'
-                '<p>Please update and submit your timesheet as soon as possible.</p>'
-                '<p>Regards,<br>ICPro Solutions Pvt. Ltd.</p>'
-            ),
-            [user.email],
-        )
+        # send_mail(
+        #     f'Timesheet reminder - {format_date(missed_date, "d-m-Y")}',
+        #     (
+        #         f'<p>Hello {escape(_display_name(user))},</p>'
+        #         f'<p>You have not filled your timesheet for {format_date(missed_date, "d-M-Y")}.</p>'
+        #         '<p>Please update and submit your timesheet as soon as possible.</p>'
+        #         '<p>Regards,<br>ICPro Solutions Pvt. Ltd.</p>'
+        #     ),
+        #     [user.email],
+        # )
         reminded_users.append(user)
 
     return reminded_users
@@ -112,17 +113,17 @@ def send_weekly_timesheet_submission_reminders(today=None, force=False):
     reminded_users = []
 
     for user in users_missing_weekly_submission(week_start):
-        send_mail(
-            f'Weekly timesheet submission reminder - Week {week_start.isocalendar()[1]}',
-            (
-                f'<p>Hello {escape(_display_name(user))},</p>'
-                '<p>This is a reminder to submit your weekly timesheet for '
-                f'{format_date(week_start, "d-m-Y")} to {format_date(week_end, "d-m-Y")}.</p>'
-                '<p>Please submit it before the end of the day.</p>'
-                '<p>Regards,<br>ICPro Solutions Pvt. Ltd.</p>'
-            ),
-            [user.email],
-        )
+       # send_mail(
+        #     f'Weekly timesheet submission reminder - Week {week_start.isocalendar()[1]}',
+        #     (
+        #         f'<p>Hello {escape(_display_name(user))},</p>'
+        #         '<p>This is a reminder to submit your weekly timesheet for '
+        #         f'{format_date(week_start, "d-m-Y")} to {format_date(week_end, "d-m-Y")}.</p>'
+        #         '<p>Please submit it before the end of the day.</p>'
+        #         '<p>Regards,<br>ICPro Solutions Pvt. Ltd.</p>'
+        #     ),
+        #     [user.email],
+        # )
         reminded_users.append(user)
 
     return reminded_users

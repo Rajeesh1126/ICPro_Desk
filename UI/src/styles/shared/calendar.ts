@@ -137,7 +137,7 @@ export const calendarPanelBase = (theme: Theme) => ({
 });
 
 /** 7 columns × (weekday header + 6 weeks): stable for every month. */
-export const calendarGridSx: SxProps<Theme> = (theme) => ({
+const calendarGridStyles = (theme: Theme) => ({
   ...calendarPanelBase(theme),
   display: "grid",
   // Sunday is the seventh column in the Monday-first calendar grid. Use the
@@ -168,6 +168,18 @@ export const calendarGridSx: SxProps<Theme> = (theme) => ({
   },
   minHeight: 0,
   overflowY: "auto",
+});
+export const calendarGridSx: SxProps<Theme> = calendarGridStyles;
+
+/**
+ * Opt-in (`fitHeight`) at lg+: the six weeks share whatever height is left
+ * so the whole month stays in view; cells then choose how many previews fit.
+ * The 40px floor (day number + padding) keeps the grid scrolling as a last
+ * resort on very short windows.
+ */
+export const calendarGridFitSx: SxProps<Theme> = (theme) => ({
+  ...calendarGridStyles(theme),
+  gridTemplateRows: "max-content repeat(6, minmax(40px, 1fr))",
 });
 
 /** Shared calendar week row  styles style or helper for the related interface. */
@@ -412,6 +424,28 @@ export const calendarMoreSx: SxProps<Theme> = (theme) => ({
   fontWeight: 600,
   color: "primary.main",
   "&:hover": { bgcolor: alpha(theme.palette.primary.main, 0.08) },
+  "&.Mui-focusVisible": {
+    outline: `2px solid ${theme.palette.primary.main}`,
+    outlineOffset: 1,
+  },
+});
+
+/** Fit mode's count beside the date: a 24px tinted pill that opens the day's list. */
+export const calendarDayCountSx: SxProps<Theme> = (theme) => ({
+  minWidth: 24,
+  height: 24,
+  px: 0.75,
+  flexShrink: 0,
+  borderRadius: RADIUS_PX.pill,
+  fontSize: FONT.xs,
+  fontWeight: 700,
+  lineHeight: 1,
+  ...TABULAR_NUMS,
+  color: "primary.main",
+  bgcolor: alpha(theme.palette.primary.main, theme.palette.mode === "dark" ? 0.16 : 0.1),
+  "&:hover": {
+    bgcolor: alpha(theme.palette.primary.main, theme.palette.mode === "dark" ? 0.26 : 0.18),
+  },
   "&.Mui-focusVisible": {
     outline: `2px solid ${theme.palette.primary.main}`,
     outlineOffset: 1,

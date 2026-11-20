@@ -12,6 +12,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import Self_Ticket, SelfTicketOccurrence, Ticket
+from .views import DepartmentMixin
 from .services.self_ticket_schedule import occurrence_dates
 
 User = get_user_model()
@@ -35,7 +36,7 @@ def _counts(items):
             'progress': round(100 * completed / total, 1) if total else 0}
 
 
-class TeamPerformanceView(APIView):
+class TeamPerformanceView(DepartmentMixin, APIView):
     permission_classes = [IsAuthenticated, CanViewTeamPerformance]
 
     def get(self, request):
@@ -59,7 +60,8 @@ class TeamPerformanceView(APIView):
         # Neither an employee_id nor include_executive parameter can expand this scope.
         employees = list(User.objects.filter(
             profile__reporting_to=request.user, is_active=True,
-        ).exclude(pk=request.user.pk).order_by('first_name', 'last_name', 'username'))
+        ).exclude(pk=request.user.pk).prefetch_related('groups').order_by('first_name', 'last_name', 'username'))
+        department_ids = set(self.get_department_ids())
         employee_ids = [employee.id for employee in employees]
         work = []
         tickets = Ticket.objects.filter(
@@ -119,6 +121,11 @@ class TeamPerformanceView(APIView):
             payload.append({
                 'id': employee.id, 'name': employee.get_full_name() or employee.username,
                 'username': employee.username, 'count': total['total'], **total,
+                'departments': [
+                    {'id': department.id, 'name': department.name}
+                    for department in sorted(employee.groups.all(), key=lambda group: group.name)
+                    if department.id in department_ids
+                ],
                 'worklet': _counts([item for item in items if item['kind'] == 'Work Let']),
                 'dolist': _counts([item for item in items if item['kind'] == 'Do List']),
             })

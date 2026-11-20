@@ -463,6 +463,7 @@ class TimesheetWeekLogViewSet(viewsets.ModelViewSet):
 
         return queryset.order_by('-updated_date')
 
+    @transaction.atomic
     def partial_update(self, request, *args, **kwargs):
         instance = self.get_object()
         requested_status = request.data.get('timesheet_status')
@@ -478,7 +479,7 @@ class TimesheetWeekLogViewSet(viewsets.ModelViewSet):
             )
             serializer.is_valid(raise_exception=True)
             timesheet_status = serializer.save(submission_status=False, action_status=False)
-            send_unlock_decision_notification(timesheet_status, action_by=request.user)
+            send_unlock_decision_notification(request, timesheet_status, action_by=request.user)
             return Response(serializer.data, status=status.HTTP_200_OK)
 
         return super().partial_update(request, *args, **kwargs)
@@ -906,6 +907,7 @@ class TimesheetWeekLogViewSet(viewsets.ModelViewSet):
         )
 
     @action(detail=False, methods=['post'], url_path='request-unlock')
+    @transaction.atomic
     def request_unlock(self, request):
         serializer = TimesheetUnlockRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -938,6 +940,7 @@ class TimesheetWeekLogViewSet(viewsets.ModelViewSet):
             },
         )
         send_unlock_request_notification(
+            request,
             request.user,
             week_start,
             serializer.validated_data['unlock_reason'],
@@ -1166,6 +1169,7 @@ class ApprovalDetailDataViewSet(viewsets.ViewSet):
             action_status = _sync_timesheet_status(employee, week_start)
             if action_value == 'Rejected':
                 send_timesheet_rejection_notification(
+                    request,
                     employee,
                     request.user,
                     assigned_task,
@@ -1646,6 +1650,7 @@ class TimesheetEntryViewSet(viewsets.ViewSet):
             _sync_timesheet_status(request.user, week_start)
             timesheet_status.refresh_from_db()
             send_timesheet_submission_notification(
+                request,
                 request.user,
                 week_start,
                 saved_entries,

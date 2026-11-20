@@ -54,7 +54,8 @@ function PageAccessRoute({
 }
 
 const homeRoutes = [
-  { path: "/Home", element: <Landing /> },
+  { path: "/Home", element: <ICProCalendar />, permission: "view_calendarentry" },
+  { path: "/Home/BudgetSummary", element: <Landing /> },
   { path: "/Home/Dashboard", element: <Dashboard />, permission: "access_team_analysis" },
   { path: "/Home/Tickets", element: <TicketDashboard />, permission: "access_tickets" },
   { path: "/Home/InternalTickets", element: <InternalTickets />, permission: "access_tickets" },
@@ -65,7 +66,7 @@ const homeRoutes = [
   { path: "/Home/TimesheetLogs", element: <TimesheetLogs />, permission: "access_timesheet_log" },
   { path: "/Home/TimesheetAnalysis", element: <TimesheetAnalysis />, permission: "access_timesheet" },
   { path: "/Home/Documents", element: <Documents />, permission: "access_document_template" },
-  { path: "/Home/ICProCalendar", element: <ICProCalendar />, permission: "view_calendarentry" },
+  
   { path: "/Home/Suggestions", element: <Suggestions />, permission: "access_system_suggetions" },
   { path: "/Home/LessonLearnt", element: <LessonLearnt />, permission: "access_lesson_learnt" },
   { path: "/Home/Users", element: <Users />, permission: "access_user_management" },
