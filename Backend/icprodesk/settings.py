@@ -212,7 +212,7 @@ FRONTEND_RESET_PASSWORD_URL = os.getenv(
 
 TIMESHEET_EXCLUDED_ROLE_NAMES = [
     role.strip()
-    for role in os.getenv('TIMESHEET_EXCLUDED_ROLE_NAMES', 'SuperAdmin,President & CEO,Consultant,External Employee,Director, Human Resources').split(',')
+    for role in os.getenv('TIMESHEET_EXCLUDED_ROLE_NAMES', 'SuperAdmin,President & CEO,Consultant,External Employee,Director, Human Resource').split(',')
     if role.strip()
 ]
 

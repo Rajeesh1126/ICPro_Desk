@@ -8,7 +8,7 @@ export const TICKET_BOARD_GROUPS = [
   {
     title: "In progress",
     accentStatus: "assigned",
-    statuses: ["assigned", "not-satisfied", "accepted", "in progress", "recall requested"],
+    statuses: ["assigned", "not-satisfied", "accepted", "in progress", "recall requested","feedback provided"],
   },
   { title: "Completed", accentStatus: "completed", statuses: ["completed"] },
 ] as const;
