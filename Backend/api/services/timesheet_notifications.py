@@ -57,46 +57,50 @@ def send_timesheet_submission_notification(request, employee, week_start, saved_
     )
 
 
-def send_unlock_request_notification(request, employee, week_start, reason):
+def send_unlock_request_notification(request, employee, week_start, reason, *, resubmission=False):
     reporting_manager = getattr(getattr(employee, 'profile', None), 'reporting_to', None)
+    request_type = 'resubmission' if resubmission else 'unlock'
 
     send_action_notification(
         request,
         send_mail,
-        f'Timesheet unlock requested - {_display_name(employee)}',
+        f'Timesheet {request_type} requested - {_display_name(employee)}',
         (
             f'<p>Hi {escape(_display_name(reporting_manager))},</p>'
-            f'<p>{escape(_display_name(employee))} requested unlock for the timesheet week '
+            f'<p>{escape(_display_name(employee))} requested {request_type} for the timesheet week '
             f'{_week_range_text(week_start)}.</p>'
             f'<p><strong>Reason:</strong> {escape(reason or "")}</p>'
-            '<p>Please review the unlock request.</p>'
+            f'<p>Please review the {request_type} request.</p>'
             '<p>Regards,<br>ICPro Solutions Pvt. Ltd.</p>'
         ),
         [_user_email(reporting_manager)],
     )
 
 
-def send_unlock_decision_notification(request, timesheet_status, action_by=None):
-    if timesheet_status.timesheet_status not in {'Unlocked', 'Unlock Rejected'}:
-        return
-
+def send_unlock_decision_notification(request, timesheet_status, action_by=None, *,
+                                      resubmission_decision=None, comments=None):
     employee = timesheet_status.uid
     week_start = timesheet_status.created_date.date()
     if timesheet_status.weekyear and timesheet_status.weeknumber:
         week_start = week_start.fromisocalendar(timesheet_status.weekyear, timesheet_status.weeknumber, 1)
 
-    decision = 'accepted' if timesheet_status.timesheet_status == 'Unlocked' else 'rejected'
+    request_type = 'resubmission' if resubmission_decision else 'unlock'
+    decision = resubmission_decision or (
+        'accepted' if timesheet_status.timesheet_status == 'Unlocked' else 'rejected'
+    )
+    if not resubmission_decision:
+        comments = timesheet_status.comments
     action_by_text = f' by {escape(_display_name(action_by))}' if action_by else ''
 
     send_action_notification(
         request,
         send_mail,
-        f'Timesheet unlock {decision} - Week {timesheet_status.weeknumber}',
+        f'Timesheet {request_type} {decision} - Week {timesheet_status.weeknumber}',
         (
             f'<p>Hi {escape(_display_name(employee))},</p>'
-            f'<p>Your timesheet unlock request for {_week_range_text(week_start)} was '
+            f'<p>Your timesheet {request_type} request for {_week_range_text(week_start)} was '
             f'{decision}{action_by_text}.</p>'
-            f'<p><strong>Comments:</strong> {escape(timesheet_status.comments or "")}</p>'
+            f'<p><strong>Comments:</strong> {escape(comments or "")}</p>'
             '<p>Regards,<br>ICPro Solutions Pvt. Ltd.</p>'
         ),
         [_user_email(employee)],

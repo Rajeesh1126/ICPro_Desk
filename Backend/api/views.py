@@ -8,6 +8,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_date
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
@@ -16,6 +17,7 @@ from projects.models import AssignedTask, Milestone, Project, Task
 from tickets.models import Ticket
 from .models import Submission, TimesheetWeekLog
 from .serializers import (
+    ASSIGNER_REVIEW_REQUIRED,
     ApprovalActionSerializer,
     SubmissionSerializer,
     TimesheetDraftSerializer,
@@ -25,6 +27,7 @@ from .serializers import (
     TimesheetAssignTicketsSerializer,
     TimesheetExtendTasksSerializer,
     TimesheetRemoveTasksSerializer,
+    TimesheetResubmissionDecisionSerializer,
     TimesheetSubmitSerializer,
     TimesheetWeekLogSerializer,
     TimesheetUnlockRequestSerializer,
@@ -37,6 +40,51 @@ from .services.timesheet_notifications import (
 )
 
 User = get_user_model()
+
+RESUBMISSION_STATUSES = {'Submitted', 'Accepted'}
+LOCKED_WEEK_STATUSES = RESUBMISSION_STATUSES | {'Requested'}
+
+
+class TimesheetConflict(APIException):
+    status_code = status.HTTP_409_CONFLICT
+
+
+def _week_logs(user_id, week_start):
+    iso_year, iso_week, _ = week_start.isocalendar()
+    return TimesheetWeekLog.objects.filter(uid_id=user_id, weeknumber=iso_week, weekyear=iso_year)
+
+
+def _ensure_timesheet_writable(user_id, dates):
+    weeks = {day.isocalendar()[:2] for day in dates}
+    if not weeks or user_id is None:
+        return
+    week_filter = Q()
+    for year, week in weeks:
+        week_filter |= Q(weekyear=year, weeknumber=week)
+    if TimesheetWeekLog.objects.filter(week_filter, uid_id=user_id).filter(
+        Q(timesheet_status__in=LOCKED_WEEK_STATUSES) | Q(resubmission_requested_at__isnull=False)
+    ).exists():
+        raise TimesheetConflict('This timesheet is locked. An approved request is required to reopen it.')
+
+
+def _lock_timesheet_users(*user_ids):
+    # The employee row also exists before their first week log is created.
+    list(User.objects.select_for_update().filter(pk__in=user_ids).order_by('pk').values_list('pk', flat=True))
+
+
+def _is_resubmission_admin(user):
+    role_name = getattr(getattr(getattr(user, 'profile', None), 'role', None), 'name', '')
+    return user.is_superuser or ''.join(role_name.split()).lower() == 'superadmin'
+
+
+def _entry_review_paused(week_log):
+    return bool(week_log and (
+        week_log.resubmission_requested_at or week_log.timesheet_status in {'Requested', 'Unlocked'}
+    ))
+
+
+def _is_reporting_manager(reviewer_id, employee_id):
+    return User.objects.filter(pk=employee_id, profile__reporting_to_id=reviewer_id).exists()
 
 
 def _excluded_timesheet_role_names():
@@ -262,6 +310,65 @@ class SubmissionViewSet(viewsets.ModelViewSet):
     serializer_class = SubmissionSerializer
     permission_classes = [RoleBasedPermission]
 
+    @staticmethod
+    def _check_review_write(reviewer_id, data, submission=None):
+        old_assignment = submission.assignId if submission else None
+        assignment = data.get('assignId', old_assignment)
+        old_status = (submission.status or '') if submission else ''
+        new_status = data.get('status', old_status) or ''
+        decision_statuses = {'accepted', 'rejected'}
+        old_has_decision = old_status.strip().lower() in decision_statuses
+        changes_decision = new_status != old_status and (
+            old_has_decision or new_status.strip().lower() in decision_statuses
+        )
+        changes_review_fields = any(
+            field in data and data[field] != getattr(submission, field, default)
+            for field, default in (
+                ('rate', 0), ('approved_status', False),
+                ('rejection_reason', None), ('approvedBy', None),
+            )
+        )
+        moves_review = old_assignment is not None and assignment.pk != old_assignment.pk and (
+            old_has_decision or submission.rate or submission.approved_status or submission.rejection_reason
+        )
+        if changes_decision or changes_review_fields or moves_review:
+            assignment_ids = {assignment.pk}
+            if old_assignment is not None:
+                assignment_ids.add(old_assignment.pk)
+            owner_ids = AssignedTask.objects.select_for_update().filter(
+                pk__in=assignment_ids,
+            ).order_by('pk').values_list('assign_by_id', flat=True)
+            if list(owner_ids) != [reviewer_id] * len(assignment_ids):
+                raise PermissionDenied(ASSIGNER_REVIEW_REQUIRED)
+
+    @transaction.atomic
+    def perform_create(self, serializer):
+        user_id = serializer.validated_data['assignId'].assign_to_id
+        _lock_timesheet_users(user_id)
+        self._check_review_write(self.request.user.pk, serializer.validated_data)
+        _ensure_timesheet_writable(user_id, [serializer.validated_data['date']])
+        super().perform_create(serializer)
+
+    @transaction.atomic
+    def perform_update(self, serializer):
+        submission = serializer.instance
+        data = serializer.validated_data
+        old_user_id = submission.assignId.assign_to_id
+        new_user_id = data.get('assignId', submission.assignId).assign_to_id
+        _lock_timesheet_users(old_user_id, new_user_id)
+        submission.refresh_from_db()
+        self._check_review_write(self.request.user.pk, data, submission)
+        _ensure_timesheet_writable(old_user_id, [submission.date])
+        _ensure_timesheet_writable(new_user_id, [data.get('date', submission.date)])
+        super().perform_update(serializer)
+
+    @transaction.atomic
+    def perform_destroy(self, instance):
+        user_id = instance.assignId.assign_to_id
+        _lock_timesheet_users(user_id)
+        _ensure_timesheet_writable(user_id, [instance.date])
+        super().perform_destroy(instance)
+
 
 class TimesheetAnalysisViewSet(viewsets.ViewSet):
     permission_classes = [RoleBasedPermission]
@@ -425,7 +532,10 @@ class TimesheetWeekLogViewSet(viewsets.ModelViewSet):
     permission_classes = [RoleBasedPermission]
 
     def get_permissions(self):
-        if self.action in {'list', 'retrieve', 'partial_update', 'current', 'request_unlock', 'logs'}:
+        if self.action in {
+            'list', 'retrieve', 'partial_update', 'current', 'request_unlock',
+            'request_resubmission', 'decide_resubmission', 'logs',
+        }:
             return [IsAuthenticated()]
 
         return super().get_permissions()
@@ -438,7 +548,19 @@ class TimesheetWeekLogViewSet(viewsets.ModelViewSet):
         if not user or not user.is_authenticated:
             return TimesheetWeekLog.objects.none()
 
-        if not _can_view_all_timesheet_logs(user):
+        pending_unlocks = self.action == 'list' and self.request.query_params.get('pending_unlocks') == 'true'
+        legacy_decision = self.action == 'partial_update' and self.request.data.get('timesheet_status') in (
+            'Unlocked', 'Unlock Rejected',
+        )
+        if pending_unlocks or self.action == 'decide_resubmission':
+            queryset = queryset.exclude(uid=user)
+            if not _is_resubmission_admin(user):
+                queryset = queryset.filter(uid__profile__reporting_to=user)
+            if pending_unlocks:
+                queryset = queryset.filter(
+                    Q(timesheet_status='Requested') | Q(resubmission_requested_at__isnull=False)
+                )
+        elif not (_can_view_all_timesheet_logs(user) or (legacy_decision and _is_resubmission_admin(user))):
             queryset = queryset.filter(
                 Q(uid__profile__reporting_to=user)
                 | Q(uid__tasks__assign_by=user)
@@ -464,11 +586,53 @@ class TimesheetWeekLogViewSet(viewsets.ModelViewSet):
         return queryset.order_by('-updated_date')
 
     @transaction.atomic
+    def perform_create(self, serializer):
+        data = serializer.validated_data
+        user_id = data['uid'].pk
+        _lock_timesheet_users(user_id)
+        if TimesheetWeekLog.objects.filter(
+            uid_id=user_id, weeknumber=data.get('weeknumber'), weekyear=data.get('weekyear'),
+        ).exists():
+            raise TimesheetConflict('This employee already has a timesheet for the selected week.')
+        super().perform_create(serializer)
+
+    @transaction.atomic
+    def perform_update(self, serializer):
+        instance = serializer.instance
+        data = serializer.validated_data
+        user_id = data.get('uid', instance.uid).pk
+        _lock_timesheet_users(instance.uid_id, user_id)
+        instance.refresh_from_db()
+        self._ensure_week_log_writable(instance)
+        if TimesheetWeekLog.objects.exclude(pk=instance.pk).filter(
+            uid_id=user_id,
+            weeknumber=data.get('weeknumber', instance.weeknumber),
+            weekyear=data.get('weekyear', instance.weekyear),
+        ).exists():
+            raise TimesheetConflict('This employee already has a timesheet for the selected week.')
+        super().perform_update(serializer)
+
+    @transaction.atomic
+    def perform_destroy(self, instance):
+        _lock_timesheet_users(instance.uid_id)
+        instance.refresh_from_db()
+        self._ensure_week_log_writable(instance)
+        super().perform_destroy(instance)
+
+    def _ensure_week_log_writable(self, instance):
+        if instance.timesheet_status in LOCKED_WEEK_STATUSES or instance.resubmission_requested_at:
+            raise TimesheetConflict('Use the timesheet workflow to update this locked week.')
+
+    @transaction.atomic
     def partial_update(self, request, *args, **kwargs):
         instance = self.get_object()
         requested_status = request.data.get('timesheet_status')
 
-        if requested_status in {'Unlocked', 'Unlock Rejected'}:
+        if requested_status in ('Unlocked', 'Unlock Rejected'):
+            _lock_timesheet_users(instance.uid_id)
+            instance.refresh_from_db()
+            if instance.timesheet_status != 'Requested' or instance.resubmission_requested_at:
+                raise TimesheetConflict('There is no pending unlock request for this timesheet.')
             serializer = self.get_serializer(
                 instance,
                 data={
@@ -482,6 +646,9 @@ class TimesheetWeekLogViewSet(viewsets.ModelViewSet):
             send_unlock_decision_notification(request, timesheet_status, action_by=request.user)
             return Response(serializer.data, status=status.HTTP_200_OK)
 
+        # Other week-log edits require the usual model change permission.
+        if not RoleBasedPermission().has_object_permission(request, self, instance):
+            raise PermissionDenied()
         return super().partial_update(request, *args, **kwargs)
 
     @action(detail=False, methods=['get'], url_path='current')
@@ -494,11 +661,7 @@ class TimesheetWeekLogViewSet(viewsets.ModelViewSet):
             )
 
         iso_year, iso_week, _ = week_start.isocalendar()
-        timesheet_status = TimesheetWeekLog.objects.filter(
-            uid=request.user,
-            weeknumber=iso_week,
-            weekyear=iso_year,
-        ).first()
+        timesheet_status = _week_logs(request.user.pk, week_start).first()
 
         if not timesheet_status:
             return Response(
@@ -507,6 +670,7 @@ class TimesheetWeekLogViewSet(viewsets.ModelViewSet):
                     'weeknumber': iso_week,
                     'weekyear': iso_year,
                     'submission_status': False,
+                    'resubmission_requested_at': None,
                     'comments': None,
                 },
                 status=status.HTTP_200_OK,
@@ -915,19 +1079,20 @@ class TimesheetWeekLogViewSet(viewsets.ModelViewSet):
         week_start = serializer.validated_data['week_start']
         iso_year, iso_week, _ = week_start.isocalendar()
 
-        existing_status = TimesheetWeekLog.objects.filter(
-            uid=request.user,
-            weeknumber=iso_week,
-            weekyear=iso_year,
-        ).first()
+        _lock_timesheet_users(request.user.pk)
+        existing_status = _week_logs(request.user.pk, week_start).first()
 
-        if existing_status and existing_status.timesheet_status in {'Submitted', 'Accepted'}:
+        if existing_status and (
+            existing_status.timesheet_status in RESUBMISSION_STATUSES or existing_status.resubmission_requested_at
+        ):
             return Response(
                 {
                     'detail': 'Submitted or accepted time sheets cannot request unlock.',
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        if existing_status and existing_status.timesheet_status == 'Requested':
+            raise TimesheetConflict('An unlock request is already pending for this timesheet.')
 
         timesheet_status, _ = TimesheetWeekLog.objects.update_or_create(
             uid=request.user,
@@ -954,6 +1119,61 @@ class TimesheetWeekLogViewSet(viewsets.ModelViewSet):
             status=status.HTTP_201_CREATED,
         )
 
+    @action(detail=False, methods=['post'], url_path='request-resubmission')
+    @transaction.atomic
+    def request_resubmission(self, request):
+        serializer = TimesheetUnlockRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        week_start = serializer.validated_data['week_start']
+        reason = serializer.validated_data['unlock_reason']
+
+        _lock_timesheet_users(request.user.pk)
+        week_log = _week_logs(request.user.pk, week_start).first()
+        if not week_log or week_log.timesheet_status not in RESUBMISSION_STATUSES:
+            raise TimesheetConflict('Only submitted or accepted timesheets can request resubmission.')
+        if week_log.resubmission_requested_at:
+            raise TimesheetConflict('A resubmission request is already pending for this timesheet.')
+
+        week_log.resubmission_requested_at = timezone.now()
+        week_log.unlock_reason = reason
+        week_log.save(update_fields=['resubmission_requested_at', 'unlock_reason', 'updated_date'])
+        send_unlock_request_notification(request, request.user, week_start, reason, resubmission=True)
+        return Response(
+            {'timesheet_status': self.get_serializer(week_log).data},
+            status=status.HTTP_201_CREATED,
+        )
+
+    @action(detail=True, methods=['patch'], url_path='decide-resubmission')
+    @transaction.atomic
+    def decide_resubmission(self, request, pk=None):
+        serializer = TimesheetResubmissionDecisionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        week_log = self.get_object()
+        _lock_timesheet_users(week_log.uid_id)
+        week_log = self.get_object()
+        if (
+            not week_log.resubmission_requested_at
+            or week_log.resubmission_requested_at != serializer.validated_data['requested_at']
+            or week_log.timesheet_status not in RESUBMISSION_STATUSES
+        ):
+            raise TimesheetConflict('This resubmission request is no longer pending.')
+
+        approved = serializer.validated_data['decision'] == 'approve'
+        week_log.resubmission_requested_at = None
+        update_fields = ['resubmission_requested_at', 'updated_date']
+        if approved:
+            week_log.timesheet_status = 'Unlocked'
+            week_log.submission_status = False
+            week_log.action_status = False
+            update_fields.extend(['timesheet_status', 'submission_status', 'action_status'])
+        week_log.save(update_fields=update_fields)
+        send_unlock_decision_notification(
+            request, week_log, action_by=request.user,
+            resubmission_decision='accepted' if approved else 'rejected',
+            comments=serializer.validated_data.get('comments'),
+        )
+        return Response(self.get_serializer(week_log).data)
+
 
 class TimesheetApprovalViewSet(viewsets.ViewSet):
     permission_classes = [IsAuthenticated]
@@ -971,7 +1191,8 @@ class TimesheetApprovalViewSet(viewsets.ViewSet):
         submissions = (
             Submission.objects
             .filter(
-                assignId__assign_by=request.user,
+                Q(assignId__assign_by=request.user)
+                | Q(assignId__assign_to__profile__reporting_to=request.user),
                 date__range=(week_start, week_end),
                 hours__gt=0,
             )
@@ -1060,11 +1281,14 @@ class ApprovalDetailDataViewSet(viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        employee_tasks = AssignedTask.objects.filter(assign_to_id=employee_id)
+        if not _is_reporting_manager(request.user.pk, employee_id):
+            employee_tasks = employee_tasks.filter(assign_by=request.user)
+            if not employee_tasks.exists():
+                raise PermissionDenied('You can review timesheet rows you assigned or rows for your direct reports.')
+
         assigned_tasks = (
-            AssignedTask.objects
-            .filter(
-                assign_by=request.user,
-                assign_to_id=employee_id,
+            employee_tasks.filter(
                 submission__date__range=(week_start, week_end),
                 submission__hours__gt=0,
             )
@@ -1085,14 +1309,15 @@ class ApprovalDetailDataViewSet(viewsets.ViewSet):
         days = [week_start + timedelta(days=index) for index in range(7)]
         rows = []
         for assigned_task in assigned_tasks:
+            submissions = assigned_task.submission_set.all()
             submissions_by_date = {
                 submission.date: submission
-                for submission in assigned_task.submission_set.all()
+                for submission in submissions
             }
-            submissions = list(submissions_by_date.values())
-            first_submission = submissions[0] if submissions else None
+            row_submission = next(iter(submissions_by_date.values()), None)
             project = assigned_task.project_obj
             task = assigned_task.task_obj
+            assigned_by_name = _display_name(assigned_task.assign_by)
 
             rows.append({
                 'id': assigned_task.id,
@@ -1100,15 +1325,17 @@ class ApprovalDetailDataViewSet(viewsets.ViewSet):
                 'project': project.code if project and project.code else str(project or ''),
                 'description': project.description if project else '',
                 'task': task.name if task else (project.description if project else ''),
-                'budgetOwner': _display_name(assigned_task.assign_by),
+                'budgetOwner': assigned_by_name,
+                'assigned_by_id': assigned_task.assign_by_id,
+                'assigned_by_name': assigned_by_name,
                 'hours': [
                     _seconds_to_time_value(submissions_by_date[day].hours) if day in submissions_by_date else ''
                     for day in days
                 ],
-                'rating': first_submission.rate if first_submission else '',
-                'status': first_submission.status if first_submission and first_submission.status else 'Pending',
-                'approvedStatus': bool(first_submission.approved_status) if first_submission else False,
-                'rejectionReason': first_submission.rejection_reason if first_submission else None,
+                'rating': row_submission.rate if row_submission else '',
+                'status': row_submission.status if row_submission and row_submission.status else 'Pending',
+                'approvedStatus': bool(row_submission.approved_status) if row_submission else False,
+                'rejectionReason': row_submission.rejection_reason if row_submission else None,
             })
 
         iso_year, iso_week, _ = week_start.isocalendar()
@@ -1124,6 +1351,7 @@ class ApprovalDetailDataViewSet(viewsets.ViewSet):
                 'comments': timesheet_status.comments if timesheet_status else '',
                 'action_status': timesheet_status.action_status if timesheet_status else False,
                 'is_action_completed': timesheet_status.action_status if timesheet_status else False,
+                'review_paused': _entry_review_paused(timesheet_status),
             },
             status=status.HTTP_200_OK,
         )
@@ -1135,30 +1363,36 @@ class ApprovalDetailDataViewSet(viewsets.ViewSet):
         week_start = serializer.validated_data['weekStart']
         week_end = week_start + timedelta(days=6)
         employee = serializer.validated_data['employeeId']
-        assigned_task = serializer.validated_data['assignId']
+        assignment_id = serializer.validated_data['assignId'].pk
         action_value = serializer.validated_data['action']
         rating = serializer.validated_data['rating']
         comments = serializer.validated_data.get('comments') or None
 
-        if assigned_task.assign_by_id != request.user.id or assigned_task.assign_to_id != employee.id:
-            return Response(
-                {'detail': 'You can review only time sheet rows assigned to you as budget owner.'},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        submissions = Submission.objects.filter(
-            assignId=assigned_task,
-            date__range=(week_start, week_end),
-            hours__gt=0,
-        )
-
-        if not submissions.exists():
-            return Response(
-                {'detail': 'No submitted hours found for this assigned task and week.'},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
         with transaction.atomic():
+            _lock_timesheet_users(employee.pk)
+            assigned_task = AssignedTask.objects.select_for_update().filter(
+                pk=assignment_id, assign_to=employee,
+            ).first()
+            if assigned_task is None or assigned_task.assign_by_id != request.user.pk:
+                raise PermissionDenied(ASSIGNER_REVIEW_REQUIRED)
+
+            project_code = getattr(assigned_task.project_obj, 'code', '') or ''
+            if action_value == 'Accepted' and rating < 1 and project_code.strip().lower() != 'others':
+                raise ValidationError({'rating': 'Rating is required before approving.'})
+
+            submissions = Submission.objects.filter(
+                assignId=assigned_task,
+                date__range=(week_start, week_end),
+                hours__gt=0,
+            )
+            if not submissions.exists():
+                return Response(
+                    {'detail': 'No submitted hours found for this assigned task and week.'},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+
+            if _entry_review_paused(_week_logs(employee.pk, week_start).first()):
+                raise TimesheetConflict('Entry review is paused while the timesheet is being reopened or edited.')
             submissions.update(
                 rate=rating,
                 status=action_value,
@@ -1600,14 +1834,15 @@ class TimesheetEntryViewSet(viewsets.ViewSet):
         )
 
     @action(detail=False, methods=['post'], url_path='save-draft')
+    @transaction.atomic
     def save_draft(self, request):
         serializer = TimesheetDraftSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
 
-        saved_entries, deleted_entries = self._save_entries(
-            serializer.validated_data['entries'],
-            'Draft',
-        )
+        entries = serializer.validated_data['entries']
+        _lock_timesheet_users(request.user.pk)
+        _ensure_timesheet_writable(request.user.pk, (entry['date'] for entry in entries))
+        saved_entries, deleted_entries = self._save_entries(entries, 'Draft', preserve_accepted_unchanged=True)
 
         return Response(
             {
@@ -1630,8 +1865,11 @@ class TimesheetEntryViewSet(viewsets.ViewSet):
         submission_status = _is_submission_on_time(week_start)
 
         with transaction.atomic():
+            entries = serializer.validated_data['entries']
+            _lock_timesheet_users(request.user.pk)
+            _ensure_timesheet_writable(request.user.pk, [week_start])
             saved_entries, deleted_entries = self._save_entries(
-                serializer.validated_data['entries'],
+                entries,
                 'Submitted',
                 preserve_accepted_unchanged=True,
             )
@@ -1689,12 +1927,15 @@ class TimesheetEntryViewSet(viewsets.ViewSet):
         )
 
     @action(detail=False, methods=['post'], url_path='remove-tasks')
+    @transaction.atomic
     def remove_tasks(self, request):
         serializer = TimesheetRemoveTasksSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
 
         assigned_tasks = serializer.validated_data['assigned_task_ids']
         week_start = serializer.validated_data['week_start']
+        _lock_timesheet_users(request.user.pk)
+        _ensure_timesheet_writable(request.user.pk, [week_start])
         week_end = week_start + timedelta(days=6)
         previous_week_end = week_start - timedelta(days=1)
 

@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Box, Tab, Tabs, } from "@mui/material";
+import { Alert, Box, Tab, Tabs } from "@mui/material";
 import AssignmentIcon from "@mui/icons-material/Assignment";
 import AssignmentOutlinedIcon from "@mui/icons-material/AssignmentOutlined";
 import FactCheckIcon from "@mui/icons-material/FactCheck";
@@ -8,7 +8,8 @@ import FactCheckOutlinedIcon from "@mui/icons-material/FactCheckOutlined";
 import dayjs, { Dayjs } from "dayjs";
 import isoWeek from "dayjs/plugin/isoWeek";
 import api from "@/api/axios";
-import { useApiQuery } from "@/api/useApiQuery";
+import { apiQueryKey, useApiQuery } from "@/api/useApiQuery";
+import { queryClient } from "@/api/queryClient";
 import { showNotification } from "@/api/notificationService";
 import TimeSheetPreviewModal, { type TimeSheetDay } from "@/components/timesheet/TimeSheetPreviewModal";
 import {
@@ -60,6 +61,8 @@ function TabPanel({ children, value, index }: { children?: React.ReactNode; inde
 const showLocked = (message = LOCKED_ACTION_MESSAGE) =>
   showNotification({ type: "warning", message });
 
+const CURRENT_WEEK_LOG = "/timesheet-week-logs/current/";
+
 /**
  * Time Sheet page: week selection, tabs (Submission / Approval), the Actions
  * menu and submit. Grid, dialogs and rules live in ./submission and ./sheet.
@@ -79,18 +82,25 @@ function TimeSheet() {
 
   // Week status is cached per week and refreshed after any successful save,
   // submit or unlock request (see invalidateAfterMutation).
-  const weeklyStatusQuery = useApiQuery<Partial<WeeklyTimesheetLog>>("/timesheet-week-logs/current/", {
-    week_start: weekStartKey,
+  const weeklyStatusParams = { week_start: weekStartKey };
+  const weeklyStatusQuery = useApiQuery<Partial<WeeklyTimesheetLog>>(CURRENT_WEEK_LOG, weeklyStatusParams, {
+    refetchInterval: (query) => query.state.data?.resubmission_requested_at ? 30_000 : false,
   });
+  const updateWeekStatus = (status: WeeklyTimesheetLog) => {
+    const key = apiQueryKey(CURRENT_WEEK_LOG, weeklyStatusParams);
+    void queryClient.cancelQueries({ queryKey: key, exact: true });
+    queryClient.setQueryData(key, status);
+  };
   const weeklyStatus = useMemo<WeeklyTimesheetLog>(
     () => ({
       timesheet_status: weeklyStatusQuery.data?.timesheet_status || "Not Submitted",
       submission_status: Boolean(weeklyStatusQuery.data?.submission_status),
+      resubmission_requested_at: weeklyStatusQuery.data?.resubmission_requested_at,
     }),
     [weeklyStatusQuery.data],
   );
-  const weeklyStatusLoading = weeklyStatusQuery.isPending;
-  const { actionsDisabled, previewSubmitDisabled, unlockRequestDisabled } = getTimesheetActionState(
+  const weeklyStatusLoading = weeklyStatusQuery.isPending || !weeklyStatusQuery.data;
+  const { actionsDisabled, previewSubmitDisabled, unlockRequestDisabled, resubmissionRequestDisabled } = getTimesheetActionState(
     weeklyStatus,
     weeklyStatusLoading,
   );
@@ -141,6 +151,9 @@ function TimeSheet() {
     if (kind === "unlock" && unlockRequestDisabled) {
       return showLocked("Unlock request is not available for this timesheet status.");
     }
+    if (kind === "resubmission" && resubmissionRequestDisabled) {
+      return showLocked("Resubmission requests are unavailable for this week.");
+    }
     setWeekTask(kind);
   };
 
@@ -172,11 +185,12 @@ function TimeSheet() {
 
     setSubmitting(true);
     try {
-      await api.post("/timesheet-entries/submit/", {
+      const response = await api.post<{ timesheet_status: WeeklyTimesheetLog }>("/timesheet-entries/submit/", {
         week_start: weekStartKey,
         comments,
         entries: submitEntries,
       });
+      updateWeekStatus(response.data.timesheet_status);
       showNotification({ type: "success", message: "Time sheet submitted successfully." });
       setPreviewOpen(false);
       refresh();
@@ -242,6 +256,7 @@ function TimeSheet() {
                 selectedCount={selectedAssignedTaskIds.length}
                 actionsDisabled={actionsDisabled}
                 unlockDisabled={unlockRequestDisabled}
+                resubmissionDisabled={resubmissionRequestDisabled}
                 previewDisabled={previewSubmitDisabled}
                 onAddWork={openAddWork}
                 onWeekTask={openWeekTask}
@@ -270,6 +285,10 @@ function TimeSheet() {
           },
         ]}
       />
+
+      {isSubmissionTab && weeklyStatus.resubmission_requested_at && (
+        <Alert severity="info">Resubmission request pending</Alert>
+      )}
 
       <Box sx={tabsContainer}>
         {availableTabs.length > 1 && (
@@ -326,12 +345,13 @@ function TimeSheet() {
         nextWeekEnd={weekEnd.add(1, "week").toDate()}
         actionsDisabled={actionsDisabled}
         unlockDisabled={unlockRequestDisabled}
+        resubmissionDisabled={resubmissionRequestDisabled}
         onLocked={showLocked}
         onTasksChanged={() => {
           setSelectedAssignedTaskIds([]);
           refresh();
         }}
-        onChanged={refresh}
+        onRequestSubmitted={updateWeekStatus}
       />
       <TimeSheetPreviewModal
         open={previewOpen}

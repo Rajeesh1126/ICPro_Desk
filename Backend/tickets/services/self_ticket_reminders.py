@@ -32,7 +32,7 @@ def due_self_ticket_queryset(today=None):
             current_status__in=REMINDER_STATUSES,
             reminder_interval__gt=0,
             created_at__date__lt=today,
-        )
+        ).exclude(creator__email__isnull=True).exclude(creator__is_active=False)
     )
 
 
@@ -79,7 +79,7 @@ def send_scheduled_reminders(today):
     reminded = []
     tasks = Self_Ticket.objects.filter(
         is_active=True, current_status__in=REMINDER_STATUSES,
-    ).filter(models.Q(schedule_type='recurring') | models.Q(reminder_mode='before_due'))
+    ).exclude(creator__email__isnull=True).exclude(creator__is_active=False).filter(models.Q(schedule_type='recurring') | models.Q(reminder_mode='before_due'))
     for candidate in tasks:
         ensure_occurrences(candidate, today)
         if candidate.reminder_mode != 'before_due' or not candidate.reminder_days_before:

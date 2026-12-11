@@ -51,6 +51,7 @@ class TimesheetWeekLog(models.Model):
     weekyear = models.IntegerField(default=None, null=True)
     created_date = models.DateTimeField(auto_now_add=True)
     unlock_reason = models.CharField(max_length=1000, default=None, null=True)
+    resubmission_requested_at = models.DateTimeField(null=True, blank=True)
     updated_date = models.DateTimeField(auto_now=True)
     comments = models.CharField(max_length=1000, blank=True, null=True, default=None)
 

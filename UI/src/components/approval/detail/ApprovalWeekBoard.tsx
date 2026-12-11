@@ -25,9 +25,12 @@ import {
 import { approvalActionButtonSx } from "@/styles/common";
 import RejectReasonPanel from "@/components/approval/detail/RejectReasonPanel";
 import {
+  ASSIGNER_REVIEW_REQUIRED,
   canDecideTask,
   canRejectTask,
+  canReviewTask,
   isOthersProject,
+  isTaskAssigner,
   notReviewableReason,
   RATING_OPTIONS,
   type ApprovalAction,
@@ -35,6 +38,7 @@ import {
 } from "@/components/approval/detail/approvalData";
 import {
   reviewBoardSx,
+  reviewAssignerSx,
   reviewDayCellSx,
   reviewDayGridSx,
   reviewDecisionSx,
@@ -47,6 +51,7 @@ import {
   reviewJobNameSx,
   reviewJobRowSx,
   reviewRatingSelectSx,
+  reviewRatingFieldSx,
   reviewRejectionSx,
   reviewTaskInfoSx,
   reviewTaskNameSx,
@@ -56,6 +61,7 @@ import {
   reviewToolbarCountSx,
   reviewToolbarSx,
   reviewTotalDaySx,
+  reviewTotalDaysSx,
   reviewTotalsRowSx,
 } from "@/styles/approvalReview";
 
@@ -87,6 +93,8 @@ export default function ApprovalWeekBoard({
   dayTotals,
   loading,
   employeeName,
+  reviewerId,
+  reviewPaused,
   onRatingChange,
   onAccept,
   onReject,
@@ -102,6 +110,8 @@ export default function ApprovalWeekBoard({
   dayTotals: number[];
   loading: boolean;
   employeeName: string;
+  reviewerId: number | null;
+  reviewPaused: boolean;
   onRatingChange: (rowId: number, rating: string) => void;
   onAccept: (row: TaskRow) => void;
   onReject: (row: TaskRow) => void;
@@ -125,7 +135,7 @@ export default function ApprovalWeekBoard({
       (task) =>
         (!awaitingOnly || canRejectTask(task)) &&
         (!query ||
-          [task.task, task.project, task.description].some((text) =>
+          [task.task, task.project, task.description, task.assigned_by_name].some((text) =>
             (text ?? "").toLowerCase().includes(query),
           )),
     );
@@ -191,6 +201,9 @@ export default function ApprovalWeekBoard({
           <Box role="columnheader" sx={reviewHeadCellSx()}>
             Task
           </Box>
+          <Box role="columnheader" sx={reviewHeadCellSx()}>
+            Assigned By
+          </Box>
           <Box role="none" sx={reviewHeadDaysSx}>
             {days.map((day) => (
               <Box
@@ -252,9 +265,11 @@ export default function ApprovalWeekBoard({
                     onRatingChange={onRatingChange}
                     onAccept={onAccept}
                     onReject={onReject}
+                    reviewerId={reviewerId}
+                    reviewPaused={reviewPaused}
                     busy={updating?.rowId === task.id ? updating.action : null}
                   />
-                  {rejectingId === task.id && (
+                  {rejectingId === task.id && canReviewTask(task, reviewerId, reviewPaused) && (
                     <RejectReasonPanel
                       taskName={task.task}
                       initialReason={task.rejectionReason || ""}
@@ -281,7 +296,7 @@ export default function ApprovalWeekBoard({
           <Box role="rowheader" sx={reviewHeadCellSx()}>
             Daily Total
           </Box>
-          <Box role="none" sx={reviewHeadDaysSx}>
+          <Box role="none" sx={reviewTotalDaysSx}>
             {days.map((day, index) => (
               <Box
                 key={day.date}
@@ -323,9 +338,9 @@ function ActionButton({
   const accept = action === "Accepted";
   const Icon = accept ? CheckCircleOutlinedIcon : HighlightOffOutlinedIcon;
   return (
-    <Tooltip title={disabled && disabledReason ? disabledReason : ""}>
+    <Tooltip describeChild title={disabled && disabledReason ? disabledReason : ""}>
       {/* A span, so the tooltip still opens over a disabled button. */}
-      <span>
+      <span tabIndex={disabled && disabledReason ? 0 : undefined}>
         <Button
           variant="contained"
           color={accept ? "success" : "error"}
@@ -348,6 +363,8 @@ function TaskLine({
   onRatingChange,
   onAccept,
   onReject,
+  reviewerId,
+  reviewPaused,
   busy,
 }: {
   task: TaskRow;
@@ -355,10 +372,18 @@ function TaskLine({
   onRatingChange: (rowId: number, rating: string) => void;
   onAccept: (row: TaskRow) => void;
   onReject: (row: TaskRow) => void;
+  reviewerId: number | null;
+  reviewPaused: boolean;
   busy: ApprovalAction | null;
 }) {
   const others = isOthersProject(task.project);
-  const reviewable = canRejectTask(task);
+  const isAssigner = isTaskAssigner(task, reviewerId);
+  const reviewable = canReviewTask(task, reviewerId, reviewPaused);
+  const disabledReason = !isAssigner
+    ? ASSIGNER_REVIEW_REQUIRED
+    : reviewPaused ? "Entry review is paused" : notReviewableReason(task);
+  const ratingValue = task.rating || "0";
+  const ratingLabel = RATING_OPTIONS.find((option) => option.value === ratingValue)?.label;
   const rejected = task.status.trim().toLowerCase() === "rejected";
   const reason = rejected ? task.rejectionReason : null;
   const seconds = sumSeconds(task.hours);
@@ -387,6 +412,11 @@ function TaskLine({
             {reason}
           </Box>
         )}
+      </Box>
+
+      <Box role="cell" sx={reviewAssignerSx}>
+        <Box component="span" sx={{ display: { lg: "none" }, fontWeight: 600 }}>Assigned By </Box>
+        {task.assigned_by_name || "Unassigned"}
       </Box>
 
       {/* Hours per day: always seven cells, so it never scrolls sideways. */}
@@ -425,31 +455,37 @@ function TaskLine({
 
       <Box role="cell" sx={reviewDecisionSx}>
         {!others && (
-          <Select
-            value={task.rating || ""}
-            displayEmpty
-            size="small"
-            inputProps={{ "aria-label": `Rating for ${task.task}` }}
-            disabled={!reviewable || busy !== null}
-            onChange={(event) =>
-              onRatingChange(task.id, String(event.target.value))
-            }
-            sx={reviewRatingSelectSx}
-          >
-            {RATING_OPTIONS.map((option) => (
-              <MenuItem key={option.value} value={option.value}>
-                {option.value === "0" ? "Select Rating" : option.label}
-              </MenuItem>
-            ))}
-          </Select>
+          <Tooltip describeChild title={!reviewable ? disabledReason || "" : ""}>
+            <Box component="span" sx={reviewRatingFieldSx} tabIndex={!reviewable ? 0 : undefined}>
+              <Select
+                value={ratingValue}
+                fullWidth
+                size="small"
+                inputProps={{ "aria-label": `Rating for ${task.task}` }}
+                disabled={!reviewable || busy !== null}
+                renderValue={() => ratingValue === "0"
+                  ? isAssigner ? "Select Rating" : "Not rated"
+                  : ratingLabel || ratingValue}
+                onChange={(event) => onRatingChange(task.id, String(event.target.value))}
+                sx={reviewRatingSelectSx}
+              >
+                {RATING_OPTIONS.map((option) => (
+                  <MenuItem key={option.value} value={option.value}>
+                    {option.value === "0" ? "Select Rating" : option.label}
+                  </MenuItem>
+                ))}
+                {!ratingLabel && <MenuItem value={ratingValue} disabled>{ratingValue}</MenuItem>}
+              </Select>
+            </Box>
+          </Tooltip>
         )}
         <ActionButton
           action="Accepted"
           busy={busy === "Accepted"}
-          disabled={!canDecideTask(task) || busy !== null}
+          disabled={!reviewable || !canDecideTask(task) || busy !== null}
           disabledReason={
             !reviewable
-              ? notReviewableReason(task)
+              ? disabledReason
               : !canDecideTask(task)
                 ? "Choose a rating to accept this task"
                 : undefined
@@ -460,7 +496,7 @@ function TaskLine({
           action="Rejected"
           busy={busy === "Rejected"}
           disabled={!reviewable || busy !== null}
-          disabledReason={!reviewable ? notReviewableReason(task) : undefined}
+          disabledReason={!reviewable ? disabledReason : undefined}
           onClick={() => onReject(task)}
         />
       </Box>

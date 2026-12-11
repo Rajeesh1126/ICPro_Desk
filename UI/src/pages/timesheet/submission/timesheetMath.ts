@@ -66,6 +66,7 @@ export type WeeklyHoursValidation = {
 export type WeeklyTimesheetLog = {
   timesheet_status: string;
   submission_status?: boolean;
+  resubmission_requested_at?: string | null;
 };
 
 /** Identifies one task inside the project → milestone → task tree. */
@@ -230,20 +231,23 @@ export function getWeekLockState(status: WeeklyTimesheetLog) {
   const isSubmitted =
     status.timesheet_status === "Submitted" || Boolean(status.submission_status);
   const isAccepted = status.timesheet_status === "Accepted";
-  const isLockedSubmitted = isSubmitted && !isUnlocked;
+  const resubmissionPending = Boolean(status.resubmission_requested_at);
+  const isLockedSubmitted =
+    resubmissionPending || isAccepted || status.timesheet_status === "Requested" || (isSubmitted && !isUnlocked);
   // Drafts are only for a week still being prepared: never submitted, sent
   // back, or unlocked for changes. A missing status means not submitted.
   const canSaveDraft = ["Rejected", "Not Submitted", "Unlocked"].includes(
     status.timesheet_status || "Not Submitted",
   );
   return {
-    canSaveDraft,
+    canSaveDraft: canSaveDraft && !isLockedSubmitted,
     isRejected,
     isUnlocked,
     isSubmitted,
     isAccepted,
     isLockedSubmitted,
-    budgetOwnerDisabled: isLockedSubmitted || isAccepted,
+    resubmissionPending,
+    budgetOwnerDisabled: isLockedSubmitted,
   };
 }
 
@@ -254,8 +258,8 @@ export const canEditDate = (
   lock: ReturnType<typeof getWeekLockState>,
   editableDates: Set<string>,
 ) =>
-  lock.isUnlocked ||
-  (!lock.isSubmitted && (isOthersProject(project) || editableDates.has(date)));
+  !lock.isLockedSubmitted &&
+  (lock.isUnlocked || isOthersProject(project) || editableDates.has(date));
 
 // ---------------------------------------------------------------------------
 // Validation

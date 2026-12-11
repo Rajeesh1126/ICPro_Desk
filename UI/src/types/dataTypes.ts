@@ -299,6 +299,7 @@ export interface timesheetStatusData {
     weekyear: number;
     created_date: string;
     unlock_reason: string;
+    resubmission_requested_at?: string | null;
     unlock_status: string | null;
     updated_date: string;
     comments: string | null;
@@ -320,7 +321,7 @@ export interface ApprovalRow {
 export interface ApiTaskRow {
     id: number;
 
-    projectId: number;
+    projectId: number | null;
 
     project: string;
 
@@ -329,6 +330,10 @@ export interface ApiTaskRow {
     task: string;
 
     budgetOwner: string;
+
+    assigned_by_id: number | null;
+
+    assigned_by_name: string;
 
     hours: string[];
 
@@ -346,7 +351,7 @@ export interface TaskRow {
 
     id: number;
 
-    projectId: number;
+    projectId: number | null;
 
     project: string;
 
@@ -355,6 +360,10 @@ export interface TaskRow {
     task: string;
 
     budgetOwner: string;
+
+    assigned_by_id: number | null;
+
+    assigned_by_name: string;
 
     hours: string[];
 

@@ -21,12 +21,13 @@ import {
 /** Add Work Kind declaration used across the frontend. */
 export type AddWorkKind = "quotation" | "undefined" | "costMaster" | "tickets" | "management";
 /** Week Task Kind declaration used across the frontend. */
-export type WeekTaskKind = "unlock" | "extend" | "remove";
+export type WeekTaskKind = "unlock" | "resubmission" | "extend" | "remove";
 
 interface TimesheetActionsMenuProps {
   selectedCount: number;
   actionsDisabled: boolean;
   unlockDisabled: boolean;
+  resubmissionDisabled: boolean;
   previewDisabled: boolean;
   onAddWork: (kind: AddWorkKind) => void;
   onWeekTask: (kind: WeekTaskKind) => void;
@@ -40,6 +41,7 @@ export default function TimesheetActionsMenu({
   selectedCount,
   actionsDisabled,
   unlockDisabled,
+  resubmissionDisabled,
   previewDisabled,
   onAddWork,
   onWeekTask,
@@ -113,7 +115,9 @@ export default function TimesheetActionsMenu({
         <Divider sx={compactDivider} />
         <Box sx={actionMenuSection}>Week controls</Box>
         {item("warning", <LockOpenOutlinedIcon fontSize="small" />, "Request timesheet unlock",
-          "Ask for edit access after submission is locked.", () => onWeekTask("unlock"), unlockDisabled)}
+          "Ask for edit access before submission.", () => onWeekTask("unlock"), unlockDisabled)}
+        {item("warning", <LockOpenOutlinedIcon fontSize="small" />, "Request resubmission",
+          "Ask for approval to edit and resubmit this week.", () => onWeekTask("resubmission"), resubmissionDisabled)}
         {item("info", <UpdateOutlinedIcon fontSize="small" />, "Extend tasks to next week",
           selectedCount
             ? `${selectedCount} selected task(s) will move forward.`

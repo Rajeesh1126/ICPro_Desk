@@ -31,7 +31,7 @@ import ConfirmDialog from "@/components/common/ConfirmDialog";
 // the component also prevents overlapping updates for multiple requests.
 interface UnlockComponentProps {
   unlockRequests: timesheetStatusData[];
-  handleUnlockStatus: (id: number, status: string, comments?: string) => Promise<boolean>;
+  handleUnlockStatus: (request: timesheetStatusData, status: "Unlocked" | "Unlock Rejected", comments?: string) => Promise<boolean>;
 }
 
 // Provides a stable display name when an unlock request has incomplete user data.
@@ -39,24 +39,22 @@ const requestName = (request: timesheetStatusData) => request.first_name?.trim()
 
 // Lists pending timesheet unlock requests and owns the approve/reject dialog state.
 export default function UnlockComponent({ unlockRequests, handleUnlockStatus }: UnlockComponentProps) {
-  const [rejectModelOpen, setRejectModelOpen] = useState<boolean>(false);
-  const [rejectRequestId, setRejectRequestId] = useState<number | null>(null);
+  const [rejecting, setRejecting] = useState<timesheetStatusData | null>(null);
   const [comments, setComments] = useState<string>("");
   const [updatingId, setUpdatingId] = useState<number | null>(null);
 
   // Closes the rejection flow only when no status update is still in progress.
   const closeRejectDialog = () => {
     if (updatingId !== null) return;
-    setRejectModelOpen(false);
-    setRejectRequestId(null);
+    setRejecting(null);
     setComments("");
   };
 
   // Sends the approval action and keeps the row disabled until the request finishes.
-  const acceptRequest = async (id: number) => {
-    setUpdatingId(id);
+  const acceptRequest = async (request: timesheetStatusData) => {
+    setUpdatingId(request.id);
     try {
-      await handleUnlockStatus(id, "Unlocked");
+      await handleUnlockStatus(request, "Unlocked");
     } finally {
       setUpdatingId(null);
     }
@@ -64,12 +62,11 @@ export default function UnlockComponent({ unlockRequests, handleUnlockStatus }: 
 
   // Sends the required rejection reason, then clears the dialog state on success.
   const rejectRequest = async () => {
-    if (rejectRequestId === null) return;
-    setUpdatingId(rejectRequestId);
+    if (!rejecting) return;
+    setUpdatingId(rejecting.id);
     try {
-      if (await handleUnlockStatus(rejectRequestId, "Unlock Rejected", comments)) {
-        setRejectModelOpen(false);
-        setRejectRequestId(null);
+      if (await handleUnlockStatus(rejecting, "Unlock Rejected", comments)) {
+        setRejecting(null);
         setComments("");
       }
     } finally {
@@ -122,6 +119,9 @@ export default function UnlockComponent({ unlockRequests, handleUnlockStatus }: 
                       <Typography noWrap fontWeight={600} fontSize={FONT.sm}>
                         {name}
                       </Typography>
+                      {request.resubmission_requested_at && (
+                        <Typography variant="caption" color="text.secondary">Resubmission request</Typography>
+                      )}
                     </Box>
                   </Stack>
 
@@ -140,10 +140,7 @@ export default function UnlockComponent({ unlockRequests, handleUnlockStatus }: 
                       variant="outlined"
                       startIcon={<HighlightOffOutlinedIcon />}
                       disabled={isUpdating || updatingId !== null}
-                      onClick={() => {
-                        setRejectRequestId(request.id);
-                        setRejectModelOpen(true);
-                      }}
+                      onClick={() => setRejecting(request)}
                     >
                       Reject
                     </Button>
@@ -152,7 +149,7 @@ export default function UnlockComponent({ unlockRequests, handleUnlockStatus }: 
                       variant="contained"
                       startIcon={<CheckCircleOutlinedIcon />}
                       disabled={isUpdating || updatingId !== null}
-                      onClick={() => void acceptRequest(request.id)}
+                      onClick={() => void acceptRequest(request)}
                     >
                       {isUpdating ? "Updating..." : "Approve"}
                     </Button>
@@ -174,10 +171,10 @@ export default function UnlockComponent({ unlockRequests, handleUnlockStatus }: 
       )}
 
       <ConfirmDialog
-        open={rejectModelOpen}
+        open={Boolean(rejecting)}
         onClose={closeRejectDialog}
         onConfirm={() => void rejectRequest()}
-        title="Reject unlock request?"
+        title={rejecting?.resubmission_requested_at ? "Reject resubmission request?" : "Reject unlock request?"}
         description="Provide a clear reason so the employee knows what must be addressed."
         confirmLabel={updatingId !== null ? "Rejecting..." : "Reject"}
         confirmColor="error"
@@ -191,6 +188,7 @@ export default function UnlockComponent({ unlockRequests, handleUnlockStatus }: 
           rows={4}
           fullWidth
           label="Reason for rejection"
+          slotProps={{ htmlInput: { maxLength: 1000 } }}
           value={comments}
           onChange={(event) => setComments(event.target.value)}
           placeholder="Explain why this request cannot be approved."

@@ -1,4 +1,5 @@
 from rest_framework import serializers
+from rest_framework.exceptions import PermissionDenied
 from django.contrib.auth import get_user_model
 from datetime import timedelta
 
@@ -7,6 +8,7 @@ from tickets.models import Ticket
 from .models import Submission, TimesheetWeekLog
 
 User = get_user_model()
+ASSIGNER_REVIEW_REQUIRED = 'Only the task assigner can rate, accept or reject this task.'
 
 
 def _saturday_of_month_occurrence(date):
@@ -58,6 +60,9 @@ class TimesheetDraftSerializer(serializers.Serializer):
                     f"Assigned task {entry['assignId'].id} is not assigned to the current user."
                 )
 
+            if entry['rate'] and entry['assignId'].assign_by_id != request.user.pk:
+                raise PermissionDenied(ASSIGNER_REVIEW_REQUIRED)
+
             if entry['hours'] > 0 and not entry['assignId'].assign_by_id:
                 raise serializers.ValidationError(
                     f"Budget owner is required for assigned task {entry['assignId'].id}."
@@ -89,6 +94,9 @@ class TimesheetSubmitSerializer(TimesheetDraftSerializer):
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
+        week = attrs['week_start'].isocalendar()[:2]
+        if any(entry['date'].isocalendar()[:2] != week for entry in attrs['entries']):
+            raise serializers.ValidationError({'entries': 'Every entry must be in the selected timesheet week.'})
         total_seconds = sum(entry['hours'] for entry in attrs.get('entries', []))
         estimated_seconds = _estimated_week_seconds(attrs['week_start'])
 
@@ -106,6 +114,17 @@ class TimesheetSubmitSerializer(TimesheetDraftSerializer):
 class TimesheetUnlockRequestSerializer(serializers.Serializer):
     week_start = serializers.DateField()
     unlock_reason = serializers.CharField(max_length=1000)
+
+
+class TimesheetResubmissionDecisionSerializer(serializers.Serializer):
+    decision = serializers.ChoiceField(choices=['approve', 'reject'])
+    requested_at = serializers.DateTimeField()
+    comments = serializers.CharField(max_length=1000, required=False, allow_blank=True)
+
+    def validate(self, attrs):
+        if attrs['decision'] == 'reject' and not attrs.get('comments'):
+            raise serializers.ValidationError({'comments': 'Enter a reason for rejection.'})
+        return attrs
 
 
 class TimesheetAssignTicketsSerializer(serializers.Serializer):
@@ -218,25 +237,6 @@ class ApprovalActionSerializer(serializers.Serializer):
         allow_null=True,
     )
 
-    def validate(self, attrs):
-        attrs = super().validate(attrs)
-        assigned_task = attrs['assignId']
-        project_code = getattr(assigned_task.project_obj, 'code', '') or ''
-        is_others_project = project_code.strip().lower() == 'others'
-
-        if (
-            attrs.get('action') == 'Accepted'
-            and not is_others_project
-            and attrs.get('rating', 0) < 1
-        ):
-            raise serializers.ValidationError({
-                'rating': 'Rating is required before approving.'
-            })
-
-        return attrs
-
-
-
 
 # (querysets provided above)
 class TimesheetWeekLogSerializer(serializers.ModelSerializer):
@@ -249,7 +249,9 @@ class TimesheetWeekLogSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'uid', 'first_name', 'timesheet_status', 'weeknumber', 'submission_status', 'action_status',
             'weekyear', 'created_date', 'unlock_reason',  'updated_date', 'comments',
+            'resubmission_requested_at',
         ]
+        read_only_fields = ['resubmission_requested_at']
 
     def get_first_name(self, obj):
         return obj.uid.get_full_name() or obj.uid.username

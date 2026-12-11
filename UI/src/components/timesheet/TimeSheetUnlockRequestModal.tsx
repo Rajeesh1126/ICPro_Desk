@@ -9,6 +9,7 @@ import {
 
 type TimeSheetUnlockRequestModalProps = {
   open: boolean;
+  resubmission?: boolean;
   weekNumber: number;
   weekRange: ReactNode;
   reason: string;
@@ -18,11 +19,11 @@ type TimeSheetUnlockRequestModalProps = {
   onSubmit: () => void | Promise<void>;
 };
 
-// Collects the reason needed to ask an administrator to reopen a submitted week.
 const TimeSheetUnlockRequestModal: React.FC<
   TimeSheetUnlockRequestModalProps
 > = ({
   open,
+  resubmission = false,
   weekNumber,
   weekRange,
   reason,
@@ -34,9 +35,9 @@ const TimeSheetUnlockRequestModal: React.FC<
   return (
     <ConfirmDialog
       open={open}
-      title="Request timesheet unlock"
-      description="Explain why this submitted week needs to be reopened."
-      confirmLabel={submitting ? "Requesting..." : "Request Unlock"}
+      title={resubmission ? "Request resubmission" : "Request timesheet unlock"}
+      description={resubmission ? "Explain why you need to edit and resubmit this week." : "Explain why this week needs to be reopened."}
+      confirmLabel={submitting ? "Sending..." : "Send request"}
       confirmDisabled={submitting || reason.trim().length === 0}
       confirmIcon={<LockOpenOutlinedIcon fontSize="small" />}
       onClose={onClose}
@@ -53,6 +54,9 @@ const TimeSheetUnlockRequestModal: React.FC<
         multiline
         minRows={3}
         label="Reason"
+        required
+        disabled={submitting}
+        slotProps={{ htmlInput: { maxLength: 1000 } }}
         value={reason}
         onChange={(event) => onReasonChange(event.target.value)}
       />

@@ -35,7 +35,7 @@ interface ApprovalProps {
   onPreviousWeek: () => void;
 }
 
-type ApprovalReportee = { id: number; username: string };
+type ApprovalReportee = { id: number };
 
 const Approval: React.FC<ApprovalProps> = ({ weekStart, onPreviousWeek }) => {
   const isSuperAdmin = (localStorage.getItem("role") ?? "")
@@ -46,10 +46,7 @@ const Approval: React.FC<ApprovalProps> = ({ weekStart, onPreviousWeek }) => {
   });
   const reportees = useMemo(() => {
     const users = reporteesQuery.isError ? [] : asArray<ApprovalReportee>(reporteesQuery.data);
-    return {
-      ids: new Set(users.map((user) => user.id)),
-      usernames: new Set(users.map((user) => user.username)),
-    };
+    return new Set(users.map((user) => user.id));
   }, [reporteesQuery.data, reporteesQuery.isError]);
   // Both lists are cached per week; switching weeks or leaving the page
   // cancels in-flight requests. Approving or unlocking refreshes them via
@@ -61,19 +58,15 @@ const Approval: React.FC<ApprovalProps> = ({ weekStart, onPreviousWeek }) => {
     "/timesheet-week-logs/",
     {
       weekStart,
-      timesheet_status: "Requested",
+      pending_unlocks: true,
     },
   );
   const approvalData = useMemo(
     () => asArray<ApprovalRow>(approvalsQuery.data)
-      .filter((row) => isSuperAdmin || reportees.ids.has(row.id)),
+      .filter((row) => isSuperAdmin || reportees.has(row.id)),
     [approvalsQuery.data, isSuperAdmin, reportees],
   );
-  const unlockRequests = useMemo(
-    () => asArray<timesheetStatusData>(unlockQuery.data)
-      .filter((request) => isSuperAdmin || reportees.usernames.has(request.uid)),
-    [unlockQuery.data, isSuperAdmin, reportees],
-  );
+  const unlockRequests = asArray<timesheetStatusData>(unlockQuery.data);
 
   const [selectedEmployee, setSelectedEmployee] = useState<ApprovalRow | null>(
     null,
@@ -84,31 +77,27 @@ const Approval: React.FC<ApprovalProps> = ({ weekStart, onPreviousWeek }) => {
   const isLoading = approvalsQuery.isPending || (!isSuperAdmin && reporteesQuery.isPending);
 
   const handleUnlockStatus = useCallback(
-    async (id: number, status: string, comments?: string): Promise<boolean> => {
+    async (request: timesheetStatusData, status: "Unlocked" | "Unlock Rejected", comments?: string): Promise<boolean> => {
       try {
-        const payload: {
-          timesheet_status: string;
-          comments?: string;
-        } = {
-          timesheet_status: status,
-        };
-
-        if (comments?.trim()) {
-          payload.comments = comments.trim();
+        const url = `/timesheet-week-logs/${request.id}/`;
+        const approved = status === "Unlocked";
+        const resubmission = request.resubmission_requested_at;
+        if (resubmission) {
+          await api.patch(`${url}decide-resubmission/`, {
+            decision: approved ? "approve" : "reject",
+            requested_at: resubmission,
+            comments: comments?.trim(),
+          });
+        } else {
+          await api.patch(url, { timesheet_status: status, comments: comments?.trim() });
         }
-        await api.patch(`/timesheet-week-logs/${id}/`, payload);
 
         // Wait for the refreshed unlock list so the handled request disappears at once.
         await unlockQuery.refetch();
 
         showNotification({
           type: "success",
-          message:
-            status === "Unlocked"
-              ? "Unlock request accepted successfully."
-              : status === "Unlock Rejected"
-                ? "Unlock request rejected successfully."
-                : "Unlock request updated successfully.",
+          message: `${resubmission ? "Resubmission" : "Unlock"} request ${approved ? "approved" : "rejected"}.`,
         });
 
         return true;

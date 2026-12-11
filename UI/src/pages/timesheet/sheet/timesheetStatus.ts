@@ -5,6 +5,7 @@
 import {
   budgetOwnerMessage,
   dailyLimitMessage,
+  getWeekLockState,
   requiredDayHoursMessage,
   type BudgetOwnerValidation,
   type DailyHoursValidation,
@@ -23,19 +24,15 @@ export function getTimesheetActionState(
   status: WeeklyTimesheetLog,
   loading: boolean,
 ) {
-  const normalized = status.timesheet_status.toLowerCase();
-  const isRejected = normalized === "rejected";
-  const isSubmitted =
-    !isRejected &&
-    (normalized === "submitted" || Boolean(status.submission_status));
-  const isAccepted = normalized === "accepted";
-  const isUnlockRequested = normalized === "requested";
-  const actionsDisabled =
-    loading || isSubmitted || isAccepted || isUnlockRequested;
+  const lock = getWeekLockState(status);
+  const actionsDisabled = loading || lock.isLockedSubmitted;
+  const canRequestResubmission =
+    status.timesheet_status === "Submitted" || lock.isAccepted;
   return {
     actionsDisabled,
     previewSubmitDisabled: actionsDisabled,
     unlockRequestDisabled: actionsDisabled,
+    resubmissionRequestDisabled: loading || !canRequestResubmission || lock.resubmissionPending,
   };
 }
 

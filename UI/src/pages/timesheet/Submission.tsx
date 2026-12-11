@@ -260,7 +260,7 @@ function Submission({
   const lock = getWeekLockState(weeklyStatus);
   const editableDates = getEditableDates(new Date());
   const canEditDate = (date: string, project: SubmissionProject) =>
-    canEditDateFor(date, project, lock, editableDates);
+    !weeklyStatusLoading && canEditDateFor(date, project, lock, editableDates);
 
   // ---- Report state to the Time Sheet page ---------------------------------------
   useEffect(() => {
@@ -307,7 +307,7 @@ function Submission({
   };
 
   const updateBudgetOwner = async (ref: TaskRef, owner: string) => {
-    if (lock.isLockedSubmitted) {
+    if (weeklyStatusLoading || lock.budgetOwnerDisabled) {
       showNotification({
         type: "warning",
         message: "Budget owner cannot be changed after submission.",
@@ -415,7 +415,7 @@ function Submission({
           canEditDate={canEditDate}
           isOthersProject={isOthersProject}
           budgetOwnerOptions={budgetOwnerOptions}
-          budgetOwnerDisabled={lock.budgetOwnerDisabled}
+          budgetOwnerDisabled={weeklyStatusLoading || lock.budgetOwnerDisabled}
           onHoursChange={(projectId, milestoneId, taskId, date, value) =>
             updateHours({ projectId, milestoneId, taskId }, date, value)
           }
@@ -442,7 +442,7 @@ function Submission({
           onAssignedTaskSelectionChange={onAssignedTaskSelectionChange}
           canEditDate={canEditDate}
           budgetOwnerOptions={budgetOwnerOptions}
-          budgetOwnerDisabled={lock.budgetOwnerDisabled}
+          budgetOwnerDisabled={weeklyStatusLoading || lock.budgetOwnerDisabled}
           onHoursChange={updateHours}
           onBudgetOwnerChange={(ref, owner) => void updateBudgetOwner(ref, owner)}
         />

@@ -13,12 +13,12 @@ const surface = (theme: Theme) =>
   theme.palette.mode === "dark" ? alpha(theme.palette.text.primary, 0.025) : theme.palette.background.paper;
 
 /**
- * Task | seven days | total | status | rating and actions, from lg (1200px).
+ * Task | assigner | seven days | total | status | rating and actions, from lg.
  * Shares of the table, like the data tables, so every column grows with the
  * dialog; the same tracks keep the header, job rows and tasks lined up.
  */
 const REVIEW_COLUMNS =
-  "minmax(180px, 2.4fr) minmax(0, 7fr) minmax(80px, 1fr) minmax(120px, 1.2fr) minmax(340px, 3fr)";
+  "minmax(140px, 2.4fr) minmax(110px, 1.5fr) minmax(0, 7fr) minmax(72px, 1fr) minmax(100px, 1.2fr) minmax(300px, 3fr)";
 
 /** The table frame; scrolls with the dialog body (no inner scroller). */
 export const reviewBoardSx: SxProps<Theme> = (theme) => ({
@@ -182,7 +182,7 @@ export const reviewJobRowSx: SxProps<Theme> = (theme) => ({
 
 /** Job name and code, spanning the task and day columns. */
 export const reviewJobNameSx: SxProps<Theme> = {
-  gridColumn: { lg: "1 / 3" },
+  gridColumn: { lg: "1 / 4" },
   minWidth: 0,
   overflow: "hidden",
   textOverflow: "ellipsis",
@@ -201,7 +201,7 @@ export const reviewJobHoursSx: SxProps<Theme> = {
 
 /** The job's task count. */
 export const reviewJobCountSx: SxProps<Theme> = {
-  gridColumn: { lg: "4 / -1" },
+  gridColumn: { lg: "5 / -1" },
   whiteSpace: "nowrap",
 };
 
@@ -220,8 +220,8 @@ export const reviewTaskRowSx: SxProps<Theme> = (theme) => ({
   rowGap: 1,
   gridTemplateColumns: { xs: "minmax(0, 1fr) auto auto", lg: REVIEW_COLUMNS },
   gridTemplateAreas: {
-    xs: '"info total status" "days days days" "actions actions actions"',
-    lg: '"info days total status actions"',
+    xs: '"info total status" "assigner assigner assigner" "days days days" "actions actions actions"',
+    lg: '"info assigner days total status actions"',
   },
   minHeight: ROW_HEIGHT.standard,
   px: 1,
@@ -256,6 +256,14 @@ export const reviewTaskNameSx: SxProps<Theme> = {
   fontWeight: 500,
   color: "text.primary",
   overflowWrap: "anywhere",
+};
+
+export const reviewAssignerSx: SxProps<Theme> = {
+  gridArea: "assigner",
+  minWidth: 0,
+  overflowWrap: "anywhere",
+  color: "text.secondary",
+  fontSize: FONT.sm,
 };
 
 /** The rejection reason on a rejected task. */
@@ -311,6 +319,7 @@ export const reviewDayGridSx: SxProps<Theme> = { ...dayTracks, gridArea: "days" 
 
 /** The seven day headings, in the header's own column order. */
 export const reviewHeadDaysSx: SxProps<Theme> = dayTracks;
+export const reviewTotalDaysSx: SxProps<Theme> = { ...dayTracks, gridColumn: { lg: 3 } };
 
 /** One day's hours, tinted by the hours (a light heat-map). */
 export const reviewDayCellSx =
@@ -366,9 +375,13 @@ export const reviewDecisionSx: SxProps<Theme> = {
 };
 
 /** The rating select, a standard field in its own fixed width. */
-export const reviewRatingSelectSx: SxProps<Theme> = {
+export const reviewRatingFieldSx: SxProps<Theme> = {
   flex: { xs: "1 1 0", sm: "0 0 140px" },
   minWidth: 0,
+  display: "inline-flex",
+};
+
+export const reviewRatingSelectSx: SxProps<Theme> = {
   fontSize: FONT.sm,
   "& .MuiSelect-select": { py: 0.75 },
 };

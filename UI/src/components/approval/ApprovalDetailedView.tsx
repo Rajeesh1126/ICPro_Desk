@@ -1,14 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Dialog, DialogContent, useMediaQuery, useTheme } from "@mui/material";
+import { Alert, Dialog, DialogContent, useMediaQuery, useTheme } from "@mui/material";
 import type { ApprovalRow, TaskRow } from "@/types/dataTypes";
 import api from "@/api/axios";
 import {
   approveDetailDialogPaperSx,
 } from "@/styles/common";
 import { useNotification } from "@/context/notificationContext";
+import { loggedUser } from "@/utils/currentUser";
 import {
   applyActionResult,
   buildWeekDays,
+  canReviewTask,
   getActionRating,
   getDayTotals,
   getReviewSummary,
@@ -59,11 +61,13 @@ const ApprovalDetailedView: React.FC<ApprovalDetailedViewProps> = ({
   onEmployeeChange,
 }) => {
   const { showNotification } = useNotification();
+  const reviewerId = loggedUser();
   const theme = useTheme();
   const phone = useMediaQuery(theme.breakpoints.down("sm"));
 
   const [tasks, setTasks] = useState<TaskRow[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
+  const [reviewPaused, setReviewPaused] = useState(false);
   const [comments, setComments] = useState<string>("");
   const [updating, setUpdating] = useState<{ rowId: number; action: ApprovalAction } | null>(null);
   // The task whose inline reject panel is open.
@@ -80,6 +84,7 @@ const ApprovalDetailedView: React.FC<ApprovalDetailedViewProps> = ({
     const controller = new AbortController();
     setLoading(true);
     setTasks([]);
+    setReviewPaused(false);
     setComments("");
     setRejecting(null);
     void api
@@ -90,6 +95,7 @@ const ApprovalDetailedView: React.FC<ApprovalDetailedViewProps> = ({
       .then((response) => {
         if (!active) return;
         setComments(response.data?.comments || "");
+        setReviewPaused(Boolean(response.data?.review_paused));
         setTasks(groupApprovalRows(response.data?.rows || []));
       })
       .catch(() => {
@@ -112,13 +118,14 @@ const ApprovalDetailedView: React.FC<ApprovalDetailedViewProps> = ({
   const summary = useMemo(() => getReviewSummary(tasks, totals), [tasks, totals]);
 
   const handleRatingChange = useCallback((rowId: number, rating: string) => {
-    setTasks((previous) => setRowRating(previous, rowId, rating));
-  }, []);
+    if (updating !== null) return;
+    setTasks((previous) => setRowRating(previous, rowId, rating, reviewerId, reviewPaused));
+  }, [reviewerId, reviewPaused, updating]);
 
   /** Sends one decision; resolves true when it was saved. */
   const submitAction = useCallback(
     async (row: TaskRow, action: ApprovalAction, actionComments = comments) => {
-      if (!employee?.id || updating !== null) return false;
+      if (!employee?.id || updating !== null || !canReviewTask(row, reviewerId, reviewPaused)) return false;
 
       const check = getActionRating(row, action);
       if ("error" in check) {
@@ -146,17 +153,21 @@ const ApprovalDetailedView: React.FC<ApprovalDetailedViewProps> = ({
         setUpdating(null);
       }
     },
-    [employee?.id, weekStart, comments, updating, showNotification],
+    [employee?.id, weekStart, comments, updating, reviewerId, reviewPaused, showNotification],
   );
 
   const handleAccept = useCallback(
     (row: TaskRow) => {
       void submitAction(row, "Accepted").then((saved) => {
-        if (saved) focusNextReviewable(row.id);
+        if (saved) window.requestAnimationFrame(() => focusNextReviewable(row.id));
       });
     },
     [submitAction],
   );
+
+  const handleReject = useCallback((row: TaskRow) => {
+    if (updating === null && canReviewTask(row, reviewerId, reviewPaused)) setRejecting(row);
+  }, [reviewerId, reviewPaused, updating]);
 
   const cancelReject = useCallback(() => {
     const rowId = rejecting?.id;
@@ -174,7 +185,7 @@ const ApprovalDetailedView: React.FC<ApprovalDetailedViewProps> = ({
       if (!rejecting) return;
       if (await submitAction(rejecting, "Rejected", reason)) {
         setRejecting(null);
-        focusNextReviewable(rejecting.id);
+        window.requestAnimationFrame(() => focusNextReviewable(rejecting.id));
       }
     },
     [rejecting, submitAction],
@@ -235,6 +246,7 @@ const ApprovalDetailedView: React.FC<ApprovalDetailedViewProps> = ({
           <ReviewSummary summary={summary} dayCount={days.length} loading={loading} />
           {/* Above the rows, so it is read before deciding on a long week. */}
           <ApprovalComments comments={comments} />
+          {reviewPaused && <Alert severity="info">Entry review is paused while this week is being reopened or edited.</Alert>}
 
           {/* Every job's tasks, always shown, one line per task. */}
           <ApprovalWeekBoard
@@ -243,9 +255,11 @@ const ApprovalDetailedView: React.FC<ApprovalDetailedViewProps> = ({
             dayTotals={totals}
             loading={loading}
             employeeName={employee.name}
+            reviewerId={reviewerId}
+            reviewPaused={reviewPaused}
             onRatingChange={handleRatingChange}
             onAccept={handleAccept}
-            onReject={setRejecting}
+            onReject={handleReject}
             rejectingId={rejecting?.id ?? null}
             onCancelReject={cancelReject}
             onSubmitReject={(reason) => void submitReject(reason)}

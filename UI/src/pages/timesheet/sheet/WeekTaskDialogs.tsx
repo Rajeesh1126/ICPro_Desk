@@ -7,7 +7,7 @@ import ConfirmDialog from "@/components/common/ConfirmDialog";
 import DateRange from "@/components/common/DateRange";
 import TimeSheetUnlockRequestModal from "@/components/timesheet/TimeSheetUnlockRequestModal";
 import { formatDate } from "@/utils/dateRange";
-import { formatLocalDate } from "@/pages/timesheet/submission/timesheetMath";
+import { formatLocalDate, type WeeklyTimesheetLog } from "@/pages/timesheet/submission/timesheetMath";
 import type { WeekTaskKind } from "@/pages/timesheet/sheet/TimesheetActionsMenu";
 
 type RemoveTasksResponse = { blocked_task_ids?: number[] };
@@ -24,11 +24,11 @@ interface WeekTaskDialogsProps {
   nextWeekEnd: Date;
   actionsDisabled: boolean;
   unlockDisabled: boolean;
+  resubmissionDisabled: boolean;
   onLocked: (message?: string) => void;
   /** Tasks changed: clear the selection and refresh the grid. */
   onTasksChanged: () => void;
-  /** Unlock requested: refresh. */
-  onChanged: () => void;
+  onRequestSubmitted: (status: WeeklyTimesheetLog) => void;
 }
 
 const UNLOCK_UNAVAILABLE = "Unlock request is not available for this timesheet status.";
@@ -45,9 +45,10 @@ export default function WeekTaskDialogs({
   nextWeekEnd,
   actionsDisabled,
   unlockDisabled,
+  resubmissionDisabled,
   onLocked,
   onTasksChanged,
-  onChanged,
+  onRequestSubmitted,
 }: WeekTaskDialogsProps) {
   const [busy, setBusy] = useState<boolean>(false);
   const [unlockReason, setUnlockReason] = useState<string>("");
@@ -97,21 +98,31 @@ export default function WeekTaskDialogs({
     });
   };
 
+  const resubmission = open === "resubmission";
+  const requestDisabled = resubmission ? resubmissionDisabled : unlockDisabled;
+  const closeRequest = () => {
+    setUnlockReason("");
+    onClose();
+  };
   const requestUnlock = () => {
-    if (unlockDisabled) {
-      onLocked(UNLOCK_UNAVAILABLE);
-      onClose();
+    if (busy || !unlockReason.trim()) return;
+    if (requestDisabled) {
+      onLocked(resubmission ? "Resubmission requests are unavailable for this week." : UNLOCK_UNAVAILABLE);
+      closeRequest();
       return;
     }
     return run(async () => {
-      await api.post("/timesheet-week-logs/request-unlock/", {
-        week_start: weekStartKey,
-        unlock_reason: unlockReason.trim(),
+      const action = resubmission ? "request-resubmission" : "request-unlock";
+      const response = await api.post<{ timesheet_status: WeeklyTimesheetLog }>(
+        `/timesheet-week-logs/${action}/`,
+        { week_start: weekStartKey, unlock_reason: unlockReason.trim() },
+      );
+      onRequestSubmitted(response.data.timesheet_status);
+      showNotification({
+        type: "success",
+        message: resubmission ? "Resubmission request sent for approval." : "Unlock request submitted successfully.",
       });
-      showNotification({ type: "success", message: "Unlock request submitted successfully." });
-      setUnlockReason("");
-      onClose();
-      onChanged();
+      closeRequest();
     });
   };
 
@@ -141,13 +152,14 @@ export default function WeekTaskDialogs({
         }}
       />
       <TimeSheetUnlockRequestModal
-        open={open === "unlock"}
+        open={open === "unlock" || resubmission}
+        resubmission={resubmission}
         weekNumber={weekNumber}
         weekRange={<DateRange start={weekStart} end={weekEnd} />}
         reason={unlockReason}
         submitting={busy}
         onReasonChange={setUnlockReason}
-        onClose={onClose}
+        onClose={() => { if (!busy) closeRequest(); }}
         onSubmit={async () => {
           await requestUnlock();
         }}

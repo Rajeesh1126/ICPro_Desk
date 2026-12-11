@@ -11,6 +11,7 @@ export interface ApprovalDetailResponse {
   rows: ApiTaskRow[];
   comments?: string;
   action_status?: boolean;
+  review_paused?: boolean;
 }
 
 /** Approval Action declaration used across the frontend. */
@@ -60,33 +61,35 @@ export function buildWeekDays(weekStart: string): ApprovalWeekDay[] {
  * followed by its "milestone" rows. Rows without a job are dropped.
  */
 export function groupApprovalRows(apiRows: ApiTaskRow[]): TaskRow[] {
-  const projects = new Map<number, {
+  const projects = new Map<number | null, {
     project: string;
     description?: string;
     tasks: ApiTaskRow[];
   }>();
 
   apiRows.forEach((row) => {
-    if (row.projectId === null || row.projectId === undefined) return;
-    const entry = projects.get(row.projectId) ?? {
-      project: row.project,
+    const projectId = row.projectId ?? null;
+    const entry = projects.get(projectId) ?? {
+      project: row.project || "No project",
       description: row.description,
       tasks: [],
     };
     entry.description ||= row.description;
     entry.tasks.push(row);
-    projects.set(row.projectId, entry);
+    projects.set(projectId, entry);
   });
 
   const rows: TaskRow[] = [];
   projects.forEach(({ project, description, tasks }, projectId) => {
     rows.push({
-      id: projectId,
+      id: projectId ?? 0,
       projectId,
       project,
       description,
       task: "",
       budgetOwner: "",
+      assigned_by_id: null,
+      assigned_by_name: "",
       hours: [...EMPTY_WEEK],
       rating: "",
       status: "",
@@ -95,11 +98,13 @@ export function groupApprovalRows(apiRows: ApiTaskRow[]): TaskRow[] {
     tasks.forEach((task) => {
       rows.push({
         id: task.id,
-        projectId: task.projectId,
+        projectId,
         project,
         description,
-        task: task.task,
+        task: task.task || "Unnamed task",
         budgetOwner: task.budgetOwner,
+        assigned_by_id: task.assigned_by_id ?? null,
+        assigned_by_name: task.assigned_by_name || "",
         hours: Array.isArray(task.hours) ? task.hours : [...EMPTY_WEEK],
         rating: String(task.rating ?? ""),
         status: task.status || "Pending",
@@ -163,6 +168,14 @@ export const notReviewableReason = (row: TaskRow) => {
 export const canRejectTask = (row: TaskRow) =>
   row.status.trim().toLowerCase() === "submitted";
 
+export const ASSIGNER_REVIEW_REQUIRED = "Only the task assigner can rate, accept or reject this task.";
+
+export const isTaskAssigner = (row: TaskRow, reviewerId: number | null) =>
+  reviewerId !== null && row.assigned_by_id === reviewerId;
+
+export const canReviewTask = (row: TaskRow, reviewerId: number | null, reviewPaused: boolean) =>
+  !reviewPaused && isTaskAssigner(row, reviewerId) && canRejectTask(row);
+
 /**
  * The rating to send with an action, or the warning to show instead.
  * Rejections and the "Others" job send 0; all other acceptances need a
@@ -207,5 +220,11 @@ export const applyActionResult = (
   );
 
 /** set Row Rating declaration used across the frontend. */
-export const setRowRating = (rows: TaskRow[], rowId: number, rating: string) =>
-  rows.map((row) => (row.id === rowId ? { ...row, rating } : row));
+export const setRowRating = (
+  rows: TaskRow[], rowId: number, rating: string, reviewerId: number | null, reviewPaused: boolean,
+) =>
+  rows.map((row) =>
+    row.rowType === "milestone" && row.id === rowId && canReviewTask(row, reviewerId, reviewPaused)
+      ? { ...row, rating }
+      : row,
+  );
